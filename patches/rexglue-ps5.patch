@@ -2461,10 +2461,10 @@ index 0000000..533c891
 +}  // namespace rex::platform
 diff --git a/src/base/memory_ps5.cpp b/src/base/memory_ps5.cpp
 new file mode 100644
-index 0000000..ef278a5
+index 0000000..fcf9480
 --- /dev/null
 +++ b/src/base/memory_ps5.cpp
-@@ -0,0 +1,256 @@
+@@ -0,0 +1,257 @@
 +// Memory for the PS5: guest memory is direct memory seen through several views (ps5platform/shm.h),
 +// anything else a committed virtual range. A title's anonymous mappings would be charged to its small
 +// flexible budget.
@@ -2716,7 +2716,8 @@ index 0000000..ef278a5
 +bool UnmapFileView(FileMappingHandle, void* base_address, size_t length) {
 +  g_span_base = 0;
 +  g_span_bytes = 0;
-+  return ps5_shm_unmap(base_address, length, PS5_SHM_KEEP_RESERVED) == 0;
++  // Not kept reserved: the next guest memory of this process goes to the same place.
++  return ps5_shm_unmap(base_address, length, 0) == 0;
 +}
 +
 +}  // namespace memory
@@ -3236,6 +3237,132 @@ index 0000000..b008751
 +}
 +
 +}  // namespace rex::string
+diff --git a/src/codegen/codegen.cpp b/src/codegen/codegen.cpp
+index f517e47..80f5969 100644
+--- a/src/codegen/codegen.cpp
++++ b/src/codegen/codegen.cpp
+@@ -11,6 +11,7 @@
+ 
+ #include <format>
+ 
++#include "file_io.h"
+ #include "codegen_categories.h"
+ #include "pipeline.h"
+ #include "codegen_writer.h"
+@@ -43,7 +44,7 @@ Result<CodegenPipeline> CodegenPipeline::Create(const std::filesystem::path& con
+     return Err<CodegenPipeline>(ErrorCategory::kIO,
+                                 std::format("XEX file not found: {}", xex_path.string()));
+   }
+-  xex_path = std::filesystem::canonical(xex_path);
++  xex_path = ResolvePath(xex_path);
+ 
+   auto tool = tools.Open(xex_path.parent_path(), xex_path.filename().string());
+   if (!tool) {
+diff --git a/src/codegen/codegen_context.cpp b/src/codegen/codegen_context.cpp
+index 5ec09a5..d885c99 100644
+--- a/src/codegen/codegen_context.cpp
++++ b/src/codegen/codegen_context.cpp
+@@ -1,3 +1,4 @@
++#include "file_io.h"
+ #include "decoded_binary.h"
+ 
+ #include <format>
+@@ -26,7 +27,7 @@ Result<CodegenContext> CodegenContext::Create(const std::filesystem::path& confi
+   std::filesystem::path xex_path = ctx.config_dir_ / ctx.config_.file_path;
+ 
+   if (std::filesystem::exists(xex_path)) {
+-    xex_path = std::filesystem::canonical(xex_path);
++    xex_path = ResolvePath(xex_path);
+   } else {
+     return Err<CodegenContext>(ErrorCategory::kNotFound,
+                                std::format("XEX file not found: {}", xex_path.string()));
+diff --git a/src/codegen/config.cpp b/src/codegen/config.cpp
+index f503798..ab7807e 100644
+--- a/src/codegen/config.cpp
++++ b/src/codegen/config.cpp
+@@ -7,6 +7,7 @@
+ 
+ #include <format>
+ 
++#include "file_io.h"
+ #include "config_keys.h"
+ 
+ #include "config.h"
+@@ -459,8 +460,8 @@ bool LoadRecursive(const std::filesystem::path& file_path, RecompilerConfig& cfg
+   }
+ 
+   std::error_code ec;
+-  auto canonical = std::filesystem::canonical(file_path, ec);
+-  if (ec) {
++  auto canonical = ResolvePath(file_path);
++  if (!std::filesystem::exists(canonical, ec)) {
+     REXCG_FAIL(false, "config cannot resolve path '{}': {}", file_path.string(), ec.message());
+   }
+   std::string canonical_str = canonical.string();
+diff --git a/src/codegen/file_io.h b/src/codegen/file_io.h
+index f9ea525..61f7bb6 100644
+--- a/src/codegen/file_io.h
++++ b/src/codegen/file_io.h
+@@ -51,4 +51,16 @@ inline std::string PathToGenericUTF8(const std::filesystem::path& path) {
+   return text;
+ }
+ 
++/**
++ * Resolves a path as far as the host allows. A sandbox, like that of a PS5 title, can refuse to
++ * resolve a path that it lets the program open.
++ *
++ * @return The canonical path, or the path without dots and doubled separators.
++ */
++inline std::filesystem::path ResolvePath(const std::filesystem::path& path) {
++  std::error_code ec;
++  std::filesystem::path resolved = std::filesystem::canonical(path, ec);
++  return ec ? path.lexically_normal() : resolved;
++}
++
+ }  // namespace rex::codegen
+diff --git a/src/codegen/project_recompiler.cpp b/src/codegen/project_recompiler.cpp
+index 97871dd..7ce127e 100644
+--- a/src/codegen/project_recompiler.cpp
++++ b/src/codegen/project_recompiler.cpp
+@@ -371,7 +371,7 @@ Result<void> ProjectRecompiler::RunTree(const ProjectRecompilerOptions& opts,
+                       "package or a GDFX disc image",
+                       resolved.string()));
+     }
+-    game_root = fs::canonical(resolved);
++    game_root = ResolvePath(resolved);
+   }
+ 
+   std::string entry_rel_str;
+@@ -383,9 +383,9 @@ Result<void> ProjectRecompiler::RunTree(const ProjectRecompilerOptions& opts,
+       return Err<void>(ErrorCategory::kIO,
+                        std::format("Entrypoint XEX not found: {}", entry_xex_path.string()));
+     }
+-    entry_xex_path = fs::canonical(entry_xex_path);
++    entry_xex_path = ResolvePath(entry_xex_path);
+     if (game_root.empty()) {
+-      game_root = fs::canonical(entry_xex_path.parent_path());
++      game_root = ResolvePath(entry_xex_path.parent_path());
+     }
+     fs::path entry_rel = fs::relative(entry_xex_path, game_root);
+     if (entry_rel.empty() || *entry_rel.begin() == "..") {
+@@ -409,7 +409,7 @@ Result<void> ProjectRecompiler::RunTree(const ProjectRecompilerOptions& opts,
+     if (!fs::exists(file)) {
+       return std::nullopt;
+     }
+-    auto relative = fs::relative(fs::canonical(file), game_root);
++    auto relative = fs::relative(ResolvePath(file), game_root);
+     if (relative.empty() || *relative.begin() == "..") {
+       return std::nullopt;
+     }
+@@ -471,7 +471,7 @@ Result<void> ProjectRecompiler::RunTree(const ProjectRecompilerOptions& opts,
+         return Err<void>(ErrorCategory::kIO,
+                          std::format("DLL XEX not found: {}", dll_xex_path.string()));
+       }
+-      dll_xex_path = fs::canonical(dll_xex_path);
++      dll_xex_path = ResolvePath(dll_xex_path);
+ 
+       auto rel_path = fs::relative(dll_xex_path, game_root);
+       if (rel_path.empty() || *rel_path.begin() == "..") {
 diff --git a/src/gpu/CMakeLists.txt b/src/gpu/CMakeLists.txt
 index 4259eb3..7a1f687 100644
 --- a/src/gpu/CMakeLists.txt

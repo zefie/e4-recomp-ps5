@@ -4,12 +4,13 @@ A native PS5 port of *Every Extend Extra Extreme* (Xbox LIVE Arcade, 2007). The 
 recompiled with [ReXGlue](https://github.com/rexglue/rexglue-sdk) and runs as an installed title, in 4K at 60 fps.
 
 **This repository has no game code and no game data.** You need your own package of the game (title ID `58410872`).
-Do not publish a build: it contains code made from the game.
+Only publish builds made with `--public`: the others contain code made from the game.
 
 ## State
 
-It runs on a jailbroken PS5. For now you build it on a PC from your own package. A version that converts the package
-on the console, and can be shared, is planned and does not exist yet.
+It runs on a jailbroken PS5. The public build has nothing of the game in it: on its first start it converts and
+compiles the game's code from the package next to it, on the console, and keeps the result. That takes under three
+minutes, once.
 
 | | |
 |---|---|
@@ -84,7 +85,18 @@ ps5/build-gamecode.sh
 ps5/build-title.sh
 ```
 
-Copy `build/ps5-title/dist/PPSA58410` to a `homebrew` folder on the console, and your package next to its `eboot.bin`.
+That app has the game's code in it, for your own use. For one to share, with LLVM 18 built by
+`../super-odyssey-ps5/ps5/tools/build-llvm-ps5.sh`:
+
+```sh
+ps5/build-title.sh --public
+python3 ondevice/check-clean.py build/ps5-public/eboot.elf game
+```
+
+The second command looks for pieces of the game in the app. A few counting sequences and one text of Microsoft's
+compiler are in both and mean nothing.
+
+Copy `build/ps5-title/dist/PPSA58410`, or the one in `build/ps5-public`, to a `homebrew` folder on the console, and your package next to its `eboot.bin`.
 
 ## What is where
 
@@ -93,6 +105,7 @@ Copy `build/ps5-title/dist/PPSA58410` to a `homebrew` folder on the console, and
 - `src/e4_online.cpp`: leaderboards
 - `src/e4_versus.cpp`, `src/e4_relay.cpp`: versus sessions and their connection
 - `src/e4_https.cpp`: HTTPS for an installed title, which cannot load the system's
+- `ondevice/`: converts, compiles and links the game's code on the console
 - `ps5/`: the PS5 program start and build scripts
 - `patches/`: changes to ReXGlue and its FFmpeg
 - `art/`: scripts that draw the pictures in `src/e4_art.bin`

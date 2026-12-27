@@ -271,14 +271,17 @@ class Online {
   void Register() {
     bool told = false;
     for (int attempt = 0;;) {
-      std::string key;
+      std::string key, current;
       u64 id;
       {
         std::lock_guard lock(mutex_);
         key = key_;
         id = player_;
+        current = name_;
       }
-      if (!key.empty() && registered_as_ == profile_) return;
+      // Someone else had the profile's name, so this player got a number. It may be free by now, so ask once.
+      const bool settled = !key.empty() && registered_as_ == profile_;
+      if (settled && current == profile_) return;
       const std::string name = Candidate(attempt);
       const e4::Response response = e4::Http(
           server_, key, (key.empty() ? "do=register&name=" : "do=rename&name=") + e4::UrlEncode(name));
@@ -299,6 +302,7 @@ class Online {
           return;
         }
       }
+      if (settled && response.status != 401) return;  // the one with the number stays
       REXLOG_WARN("online: name: {} {}", response.status, lines[0]);
       if (response.status == 409 && ++attempt < 10) continue;
       if (response.status == 401 && !key.empty()) {

@@ -2,6 +2,7 @@
 //   PPSA58410/<package>             the LIVE, PIRS or CON package
 //   PPSA58410/userdata/logs         one log per start
 //   PPSA58410/userdata/user         saves and shader caches
+//   PPSA58410/userdata/gamecode     the game's code, made from the package on the first start
 //   PPSA58410/userdata/boot.cache   the explosion sprites the game draws on its first start
 //   PPSA58410/userdata/args.txt     optional, one extra setting per line, for testing.
 //                                   scale=1, 2 or 3 draws at 720p, 1440p or 4K (the default)
@@ -19,6 +20,13 @@
 #include <unistd.h>
 
 #include <ps5platform/klog.h>
+#ifdef E4_ON_CONSOLE
+#include <algorithm>
+#include <ps5platform/exec.h>
+#include "gamecode_build.h"
+#include "progress_screen.h"
+extern "C" void __register_frame(void*);
+#endif
 
 #include <rex/app/title_app.h>
 
@@ -81,7 +89,7 @@ __attribute__((format(printf, 1, 2))) void Notify(const char* format, ...) {
   sceKernelSendNotificationRequest(0, &request, sizeof(request), 0);
 }
 
-std::string FindPackage() {
+[[maybe_unused]] std::string FindPackage() {
   std::error_code error;
   for (std::filesystem::directory_iterator it(kAppFolder, error), end; !error && it != end;
        it.increment(error)) {
@@ -104,6 +112,138 @@ class E4App : public rex::app::TitleApp {
   E4App() : TitleApp("e4", GetRecompiledModule()) {}
 };
 
+#ifdef E4_ON_CONSOLE
+/** What the package's own licence table allows, for the engine's licence question. */
+unsigned LicenceBits(const std::string& package) {
+  std::ifstream file(package, std::ios::binary);
+  unsigned char table[16 * 16] = {};
+  file.seekg(0x22C);
+  file.read(reinterpret_cast<char*>(table), sizeof(table));
+  unsigned bits = 0;
+  for (size_t i = 0; i < sizeof(table); i += 16) {
+    if (std::any_of(table + i, table + i + 8, [](unsigned char c) { return c != 0; })) {
+      bits |= unsigned{table[i + 8]} << 24 | unsigned{table[i + 9]} << 16 | unsigned{table[i + 10]} << 8 | table[i + 11];
+    }
+  }
+  return bits;
+}
+
+/** userdata/first-start.txt: how making the code went. Written line by line, so that a crash leaves the last one. */
+std::string g_code_log;
+__attribute__((format(printf, 1, 2))) void CodeLog(const char* format, ...) {
+  char text[1024];
+  va_list args;
+  va_start(args, format);
+  std::vsnprintf(text, sizeof(text), format, args);
+  va_end(args);
+  std::fprintf(stderr, "game code: %s\n", text);
+  if (FILE* file = std::fopen(g_code_log.c_str(), "ab")) {
+    std::fprintf(file, "%s\n", text);
+    std::fclose(file);
+  }
+}
+
+struct Package {
+  std::string path;
+  uint64_t size = 0, whole = 0;  // whole: the size that its header gives, 0 for a file that is no package
+  bool ours = false;
+};
+/** The best candidate next to eboot.bin: our game before others, then the larger. */
+Package LookForPackage(const std::string& folder) {
+  Package best;
+  std::error_code error;
+  for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
+    std::error_code ignored;
+    if (!it->is_regular_file(ignored)) continue;
+    std::ifstream file(it->path(), std::ios::binary);
+    unsigned char h[0x364] = {};
+    file.read(reinterpret_cast<char*>(h), sizeof(h));
+    if (file.gcount() < 4 || (std::memcmp(h, "LIVE", 4) && std::memcmp(h, "PIRS", 4) && std::memcmp(h, "CON ", 4))) continue;
+    const auto number = [&h](size_t at, int bytes) {
+      uint64_t value = 0;
+      for (int i = 0; i < bytes; ++i) value = value << 8 | h[at + static_cast<size_t>(i)];
+      return value;
+    };
+    Package found{it->path().string(), it->file_size(ignored), 0, false};
+    if (file.gcount() == sizeof(h)) {
+      found.whole = ((number(0x340, 4) + 0xFFF) & ~uint64_t{0xFFF}) + number(0x34C, 8);
+      found.ours = number(0x360, 4) == 0x58410872;
+    }
+    if (best.path.empty() || (found.ours && !best.ours) || (found.ours == best.ours && found.size > best.size)) best = found;
+  }
+  return best;
+}
+
+/** Returns when a whole package of the game is there. Until then a screen says what to do, and shows the copying. */
+std::string WaitForPackage(const std::string& user, bool& screen) {
+  // The folder itself, since /app0 may not show a file that comes later
+  const std::string folder = user.substr(0, user.rfind('/'));
+  for (;; usleep(500'000)) {
+    const Package package = LookForPackage(folder);
+    if (package.ours && package.whole && package.size >= package.whole) return package.path;
+    // A header that has not arrived in full says nothing yet.
+    const bool wrong = package.whole && !package.ours;
+    const bool copying = package.ours && package.whole;
+    if (copying) e4::SetProgress(package.size, package.whole);
+    e4::SetScreen(copying ? e4::Screen::kCopy : wrong ? e4::Screen::kWrong : e4::Screen::kWait);
+    if (!screen && !(screen = e4::OpenProgress())) {
+      Notify("Put your Every Extend Extra Extreme package next to eboot.bin, then start this again.");
+      ExitTitle();
+    }
+  }
+}
+
+/** Makes the game's code from the package on the first start, and links it into the app. */
+std::string PrepareGameCode(const std::string& package, const std::string& user, bool screen) {
+  const std::filesystem::path folder = user + "/gamecode";
+  const std::string id = e4::GameCodeId(package);
+  std::vector<e4::GameObject> objects;
+  timespec start = {}, now = {};
+  clock_gettime(CLOCK_MONOTONIC, &start);
+  g_code_log = user + "/first-start.txt";
+  if (!e4::LoadGameCode(folder, id, objects)) {
+    unlink(g_code_log.c_str());
+    CodeLog("making %s from %s", id.c_str(), package.c_str());
+    // With notifications in its place when the display cannot be used
+    e4::SetProgress(0, 0);
+    e4::SetScreen(e4::Screen::kMake);
+    screen = screen || e4::OpenProgress();
+    if (!screen) Notify("First start: making the game's code from your package. This takes a few minutes. Leave the game open.");
+    size_t told = 0;
+    const std::string why = e4::BuildGameCode(package, folder, id, 12, [&](size_t done, size_t total) {
+      clock_gettime(CLOCK_MONOTONIC, &now);
+      if (done % 8 == 0) CodeLog("%zu of %zu after %ld s", done, total, static_cast<long>(now.tv_sec - start.tv_sec));
+      e4::SetProgress(done, total);
+      const size_t quarter = screen ? 0 : total ? done * 4 / total : 0;
+      if (quarter > told && quarter < 4) {
+        told = quarter;
+        Notify("Making the game's code: %zu%%", quarter * 25);
+      }
+    });
+    if (why.empty()) usleep(700'000);  // to see the full bar
+    e4::CloseProgress();
+    if (!why.empty()) return why;
+    if (!e4::LoadGameCode(folder, id, objects)) return "the finished code cannot be read back";
+  } else {
+    e4::CloseProgress();
+  }
+  static ps5_exec_region region;
+  static e4::GameImage image;
+  const std::string why = e4::LinkGame(objects, [](size_t size) -> uint8_t* {
+    // Near the app: the code calls into it tens of thousands of times.
+    const ps5_exec_request request = {size, 0, reinterpret_cast<uintptr_t>(&LicenceBits), PS5_EXEC_NEAR};
+    const int result = ps5_exec_alloc(&request, &region);
+    if (result != 0) std::fprintf(stderr, "game code memory: 0x%08X\n", static_cast<unsigned>(result));
+    return result == 0 ? static_cast<uint8_t*>(region.write_view) : nullptr;
+  }, image);
+  if (!why.empty()) return why;
+  __register_frame(image.unwind);
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  std::fprintf(stderr, "game code: %zu MB at %p, ready after %ld s\n", image.size >> 20, static_cast<void*>(image.base), static_cast<long>(now.tv_sec - start.tv_sec));
+  return {};
+}
+#endif
+
 int Entry(const rex::CLIArgList& args) {
   E4App app;
   if (app.Init(args) && app.LaunchTitle()) {
@@ -123,18 +263,38 @@ int main() {
   char step_text[24];
   std::snprintf(step_text, sizeof(step_text), "%ld", static_cast<long>(step.tv_nsec));
   setenv("E4_CLOCK_STEP", step_text, 1);  // logged with the frame rate
+#ifndef E4_ON_CONSOLE
   const std::string package = FindPackage();
   if (package.empty()) {
     Notify("Put your Every Extend Extra Extreme package next to eboot.bin, then start this again.");
     ExitTitle();
   }
-  std::fprintf(stderr, "game package: %s\n", package.c_str());
+#endif
   const std::string user = MakeUserFolder();
   if (user.empty()) {
     Notify("Cannot write to the PPSA58410 folder. Install it in a homebrew folder and start this again.");
     ExitTitle();
   }
   std::fprintf(stderr, "user data: %s\n", user.c_str());
+#ifdef E4_ON_CONSOLE
+  bool screen = false;
+  const std::string package = WaitForPackage(user, screen);
+#endif
+  std::fprintf(stderr, "game package: %s\n", package.c_str());
+#ifdef E4_ON_CONSOLE
+  std::string why;
+  try {
+    why = PrepareGameCode(package, user, screen);
+  } catch (const std::exception& e) {
+    why = e.what();
+  }
+  if (!why.empty()) {
+    CodeLog("%s", why.c_str());
+    Notify("The game's code could not be made: %.200s", why.c_str());
+    ExitTitle();
+  }
+  const std::string licence = "--kernel.license_mask=" + std::to_string(LicenceBits(package));
+#endif
   setenv("E4_FPS", "1", 0);
   // The driver's own cache would go in /app0, which takes no writes.
   setenv("MESA_SHADER_CACHE_DISABLE", "true", 1);
@@ -142,7 +302,9 @@ int main() {
       "e4",
       "--app.root=" + user,
       "--title.game_root=" + package,
-#ifdef E4_PRIVATE_BUILD
+#ifdef E4_ON_CONSOLE
+      licence,
+#elif defined(E4_PRIVATE_BUILD)
       "--kernel.license_mask=1",
 #endif
   };
