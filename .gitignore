@@ -10,6 +10,7 @@
 !/e4_manifest.toml
 !/rexglue-commit.txt
 !/run-linux.sh
+!/server/
 !/art/
 !/ondevice/
 !/patches/
@@ -18,6 +19,9 @@
 !/tools/
 __pycache__/
 /tools/boot.sh
+/server/config.local.php
+/server/data/*
+!/server/data/.htaccess
 *.log
 *.xex
 *.xpr

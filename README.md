@@ -18,8 +18,8 @@ minutes, once.
 | 4K at 60 fps | works; `scale=1` or `scale=2` in `args.txt` for less |
 | S4 with the built-in songs | works, and more can be added |
 | S4 with your own music | works |
-| Online leaderboards | work, on this project's own server |
-| Versus, player match | hosting and joining work, through the project's relay |
+| Online leaderboards | work, on a server of your own |
+| Versus, player match | hosting and joining work, through the server's relay |
 | Versus, ranked match | not tried yet, and results do not reach the leaderboards |
 | Invites, voice chat, trophies | not there |
 
@@ -42,8 +42,15 @@ tempo changes drift off the beat, and those over 5:14 fade out there.
 **Online play sends your PS5 profile name, your scores, and which versus games you host or join** to the server the app
 was built for. The name is public on the leaderboards.
 
-The address of that server is not in this repository. To build with online play, copy `.env.example` to `.env` and
-fill it in. Without it the app has no leaderboards and no versus.
+This repository does not name a server, so a build from it has no leaderboards and no versus until you give it yours.
+[server/README.md](server/README.md) tells how to run one. Then copy `.env.example` to `.env`, fill it in, and build:
+
+```sh
+E4_SERVER_URL="https://games.example.org/e4/api.php"
+E4_SERVER_NAME="My Server"
+```
+
+Git ignores `.env`. The address ends up in the app, where anyone who has the app can find it.
 
 ## Building
 
@@ -124,6 +131,7 @@ in `E4PresetStart` in `src/e4_preset.cpp`. Without the files S4 shows its own tw
 - `src/e4_https.cpp`: HTTPS for an installed title, which cannot load the system's
 - `ondevice/`: converts, compiles and links the game's code on the console
 - `ps5/`: the PS5 program start and build scripts
+- `server/`: the leaderboards, match list and relay, in PHP
 - `patches/`: changes to ReXGlue and its FFmpeg
 - `art/`: scripts that draw the pictures in `src/e4_art.bin`
 - `tools/`: scripts for looking into the package and the program

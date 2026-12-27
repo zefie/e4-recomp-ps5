@@ -32,7 +32,7 @@ endif ()
 rexglue_setup_target(e4)
 target_link_libraries(e4 PRIVATE e4_common)
 
-# The online server, which is not in the repository (.env.example)
+# The online server's address, from .env (.env.example)
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/.env)
   file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/.env E4_ENV REGEX "^E4_SERVER_(URL|NAME)=\"[^\"]+\"$")
   foreach(line IN LISTS E4_ENV)

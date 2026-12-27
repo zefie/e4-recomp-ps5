@@ -5,7 +5,7 @@
 # Uses the tools and link recipe of ../super-odyssey-ps5 (GPL-3.0-or-later) and writes nothing there.
 set -euo pipefail
 [ ! -f "$(dirname "$0")/../private.env" ] || source "$(dirname "$0")/../private.env"
-# The online server, which is not in the repository (.env.example)
+# The online server's address, from .env (.env.example)
 [ ! -f "$(dirname "$0")/../.env" ] || source "$(dirname "$0")/../.env"
 server=(); [ -z "${E4_SERVER_URL:-}" ] || server+=("-DE4_SERVER_URL=\"$E4_SERVER_URL\""); [ -z "${E4_SERVER_NAME:-}" ] || server+=("-DE4_SERVER_NAME=\"$E4_SERVER_NAME\"")
 public=; [ "${1:-}" != --public ] || public=1
