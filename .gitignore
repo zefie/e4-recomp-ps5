@@ -11,6 +11,7 @@
 !/rexglue-commit.txt
 !/run-linux.sh
 !/server/
+!/music/
 !/art/
 !/ondevice/
 !/patches/
@@ -19,6 +20,9 @@
 !/tools/
 __pycache__/
 /tools/boot.sh
+# Only the songs that come with the app, not the player's own
+/music/*
+!/music/presets/
 /server/config.local.php
 /server/data/*
 !/server/data/.htaccess

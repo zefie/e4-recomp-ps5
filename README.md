@@ -119,8 +119,8 @@ compiler are in both and mean nothing.
 
 Copy `build/ps5-title/dist/PPSA58410`, or the one in `build/ps5-public`, to a `homebrew` folder on the console, and your package next to its `eboot.bin`.
 
-The added preset songs of S4 are not in this repository. The PS5 build takes them from `music/presets`, and the list is
-in `E4PresetStart` in `src/e4_preset.cpp`. Without the files S4 shows its own two.
+The added preset songs of S4 are in `music/presets`, and the list is in `E4PresetStart` in `src/e4_preset.cpp`. Without
+the files S4 shows its own two.
 
 ## What is where
 
@@ -135,13 +135,15 @@ in `E4PresetStart` in `src/e4_preset.cpp`. Without the files S4 shows its own tw
 - `ondevice/`: converts, compiles and links the game's code on the console
 - `ps5/`: the PS5 program start and build scripts
 - `server/`: the leaderboards, match list and relay, in PHP
+- `music/presets/`: the added songs of S4
 - `patches/`: changes to ReXGlue and its FFmpeg
 - `art/`: scripts that draw the pictures in `src/e4_art.bin`
 - `tools/`: scripts for looking into the package and the program
 
 ## License
 
-GPL-3.0-or-later, see [LICENSE](LICENSE). The patches change ReXGlue and FFmpeg and follow those projects' licenses.
+GPL-3.0-or-later, see [LICENSE](LICENSE). The songs in `music/presets` are not under it: they are © zefie and come with
+this app by the author's permission. The patches change ReXGlue and FFmpeg and follow those projects' licenses.
 `src/cacert.pem` is Mozilla's list of certificate authorities (MPL-2.0).
 
 This is a fan project. It is not connected with Q Entertainment, Microsoft or Sony.
