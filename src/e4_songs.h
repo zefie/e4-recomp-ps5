@@ -16,7 +16,7 @@ struct E4Song {
 };
 struct E4Sound {
   E4Song song;
-  std::vector<i16> pcm;  // stereo, 44100 Hz
+  std::vector<i16> pcm;  // stereo, 44100 Hz. Its end may still be silent while the worker fills it
 };
 
 /** Songs that come with the app, with everything about them known. Their files are relative to the music folder. */
@@ -29,5 +29,5 @@ void E4SongsBusy(bool on);
 std::vector<E4Song> E4Songs();
 /** Asks for a song's sound. The last one asked for counts. */
 void E4SongLoad(const std::string& file);
-/** The sound that was asked for, once, when it is ready. Null before. */
-std::unique_ptr<E4Sound> E4SongTake();
+/** The sound that was asked for, once, when its beginning is there. Null before. */
+std::shared_ptr<E4Sound> E4SongTake();

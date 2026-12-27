@@ -7,6 +7,9 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
+#include <functional>
+#include <span>
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
@@ -36,12 +39,12 @@ namespace {
 
 constexpr u32 kRate = 44100;
 constexpr double kLongest = 314, kFade = 4;  // the recording these play in place of is not longer
-constexpr u64 kMostSamples = u64{kRate} * 2 * 60 * 20;
+constexpr const char* kCacheHead = "# size, seconds, tempo, first beat, volume, file";
 constexpr const char* kThirdPreset = "new-genesis-remaster.flac";
 
 struct Known {
   u64 size = 0;
-  double seconds = 0, bpm = 0, first_beat = 0;
+  double seconds = 0, bpm = 0, first_beat = 0, gain = 1;
 };
 
 std::mutex g_mutex;
@@ -49,7 +52,8 @@ std::condition_variable g_wake;
 std::vector<E4Song> g_songs, g_presets;
 std::map<std::string, Known> g_known;
 std::string g_wanted;
-std::unique_ptr<E4Sound> g_done;
+std::shared_ptr<E4Sound> g_done;
+std::atomic<bool> g_newer{false};  // another song is wanted than the one being worked on
 bool g_busy = false, g_running = false;
 
 std::string Folder() {
@@ -187,15 +191,16 @@ void ReadCache() {
   std::FILE* const f = std::fopen(CacheFile().c_str(), "r");
   if (!f) return;
   char line[1024];
-  while (std::fgets(line, sizeof(line), f)) {
+  const bool current = std::fgets(line, sizeof(line), f) && !std::strncmp(line, kCacheHead, std::strlen(kCacheHead));
+  while (current && std::fgets(line, sizeof(line), f)) {
     Known known;
     unsigned long long size;
     int at = 0;
-    if (std::sscanf(line, "%llu %lf %lf %lf %n", &size, &known.seconds, &known.bpm, &known.first_beat, &at) != 4 || !at) continue;
+    if (std::sscanf(line, "%llu %lf %lf %lf %lf %n", &size, &known.seconds, &known.bpm, &known.first_beat, &known.gain, &at) != 5 || !at) continue;
     known.size = size;
     std::string name = line + at;
     while (!name.empty() && (name.back() == '\n' || name.back() == '\r')) name.pop_back();
-    if (known.seconds > 0 && known.bpm >= 40 && known.bpm <= 260 && known.first_beat >= 0 && known.first_beat < 10) g_known[name] = known;
+    if (known.seconds > 0 && known.bpm >= 40 && known.bpm <= 260 && known.first_beat >= 0 && known.first_beat < 10 && known.gain > 0 && known.gain <= 1) g_known[name] = known;
   }
   std::fclose(f);
 }
@@ -204,109 +209,155 @@ void WriteCache() {
   if (path.empty()) return;
   std::FILE* const f = std::fopen((path + ".new").c_str(), "w");
   if (!f) return;
-  bool good = true;
-  for (const auto& [name, k] : g_known) good &= std::fprintf(f, "%llu %.3f %.4f %.4f %s\n", static_cast<unsigned long long>(k.size), k.seconds, k.bpm, k.first_beat, name.c_str()) > 0;
+  bool good = std::fprintf(f, "%s\n", kCacheHead) > 0;
+  for (const auto& [name, k] : g_known) good &= std::fprintf(f, "%llu %.3f %.4f %.4f %.4f %s\n", static_cast<unsigned long long>(k.size), k.seconds, k.bpm, k.first_beat, k.gain, name.c_str()) > 0;
   good &= std::fclose(f) == 0;
   if (good) std::rename((path + ".new").c_str(), path.c_str());
 }
 
-/** Turns samples of any rate and number of channels into stereo at 44100 Hz. */
-std::vector<i16> Convert(std::vector<i16> in, u32 channels, u32 rate) {
-  if (channels == 2 && rate == kRate) return in;
-  const size_t frames = in.size() / channels;
-  const auto sample = [&](size_t frame, u32 side) { return static_cast<float>(in[frame * channels + (channels > 1 ? side : 0)]); };
-  const size_t length = static_cast<size_t>(static_cast<double>(frames) * kRate / rate);
-  std::vector<i16> out(length * 2);
-  if (rate == kRate) {
-    for (size_t i = 0; i < length * 2; ++i) out[i] = static_cast<i16>(sample(i / 2, i & 1));
-    return out;
-  }
-  // A windowed sinc, in steps of 1/256 sample.
-  constexpr int kHalf = 12, kSteps = 256;
-  const double cut = std::min(1., static_cast<double>(kRate) / rate) * .95;
-  std::vector<float> table(static_cast<size_t>((kSteps + 1) * kHalf * 2));
-  for (int s = 0; s <= kSteps; ++s) {
-    double sum = 0;
-    float* const row = table.data() + s * kHalf * 2;
-    for (int k = 0; k < kHalf * 2; ++k) {
-      const double x = k - kHalf + 1 - static_cast<double>(s) / kSteps, a = std::numbers::pi * x * cut;
-      const double window = .5 + .5 * std::cos(std::numbers::pi * std::clamp(x / kHalf, -1., 1.));
-      row[k] = static_cast<float>((std::abs(a) < 1e-9 ? 1 : std::sin(a) / a) * window);
-      sum += row[k];
-    }
-    for (int k = 0; k < kHalf * 2; ++k) row[k] /= static_cast<float>(sum);
-  }
-  for (size_t i = 0; i < length; ++i) {
-    const double at = static_cast<double>(i) * rate / kRate;
-    const auto whole = static_cast<i64>(at);
-    const float* const row = table.data() + static_cast<size_t>(std::lround((at - static_cast<double>(whole)) * kSteps)) * kHalf * 2;
-    for (u32 side = 0; side < 2; ++side) {
-      float sum = 0;
+/** Turns samples of any rate and number of channels into stereo at 44100 Hz, part by part. */
+class Converter {
+ public:
+  Converter(u32 channels, u32 rate) : channels_(channels), rate_(rate) {
+    // A windowed sinc, in steps of 1/256 sample.
+    const double cut = std::min(1., static_cast<double>(kRate) / rate) * .95;
+    for (int s = 0; rate != kRate && s <= kSteps; ++s) {
+      double sum = 0;
+      const size_t row = table_.size();
       for (int k = 0; k < kHalf * 2; ++k) {
-        const i64 from = whole + k - kHalf + 1;
-        if (from >= 0 && from < static_cast<i64>(frames)) sum += row[k] * sample(static_cast<size_t>(from), side);
+        const double x = k - kHalf + 1 - static_cast<double>(s) / kSteps, a = std::numbers::pi * x * cut;
+        const double window = .5 + .5 * std::cos(std::numbers::pi * std::clamp(x / kHalf, -1., 1.));
+        table_.push_back(static_cast<float>((std::abs(a) < 1e-9 ? 1 : std::sin(a) / a) * window));
+        sum += table_.back();
       }
-      out[i * 2 + side] = static_cast<i16>(std::clamp(std::lround(sum), -32768l, 32767l));
+      for (size_t i = row; i < table_.size(); ++i) table_[i] /= static_cast<float>(sum);
     }
   }
-  return out;
-}
+  /** @param last nothing follows. @return what can be told so far, valid until the next call. */
+  std::span<const i16> Add(std::span<const i16> in, bool last) {
+    out_.clear();
+    const size_t frames = in.size() / channels_;
+    for (size_t i = 0; i < frames; ++i) {
+      for (u32 side = 0; side < 2; ++side) (rate_ == kRate ? out_ : in_).push_back(in[i * channels_ + (channels_ > 1 ? side : 0)]);
+    }
+    if (rate_ == kRate) return out_;
+    const i64 end = first_ + static_cast<i64>(in_.size() / 2);
+    for (;; ++next_) {
+      const double at = static_cast<double>(next_) * rate_ / kRate;
+      const auto whole = static_cast<i64>(at);
+      if (whole >= end || (!last && whole + kHalf >= end)) break;
+      const float* const row = table_.data() + static_cast<size_t>(std::lround((at - static_cast<double>(whole)) * kSteps)) * kHalf * 2;
+      for (u32 side = 0; side < 2; ++side) {
+        float sum = 0;
+        for (int k = 0; k < kHalf * 2; ++k) {
+          const i64 from = whole + k - kHalf + 1 - first_;
+          if (from >= 0 && from < end - first_) sum += row[k] * static_cast<float>(in_[static_cast<size_t>(from) * 2 + side]);
+        }
+        out_.push_back(static_cast<i16>(std::clamp(std::lround(sum), -32768l, 32767l)));
+      }
+    }
+    // Only a few samples from before are needed again.
+    const i64 keep = static_cast<i64>(static_cast<double>(next_) * rate_ / kRate) - kHalf;
+    if (keep > first_) {
+      in_.erase(in_.begin(), in_.begin() + static_cast<std::ptrdiff_t>(std::min<i64>(keep - first_, end - first_) * 2));
+      first_ = std::min(keep, end);
+    }
+    return out_;
+  }
 
-std::vector<i16> Decode(const std::string& path, double gain) {
-  std::vector<i16> pcm;
-  u32 channels = 0, rate = 0;
-  // Reads until the end, or the longest part that is played.
-  const auto read = [&](auto next) {
+ private:
+  static constexpr int kHalf = 12, kSteps = 256;
+  u32 channels_, rate_;
+  std::vector<float> table_;
+  std::vector<i16> in_, out_;
+  i64 first_ = 0, next_ = 0;  // the frame in_ begins with, and the next one of the result
+};
+
+/** Decodes a file and hands its sound over in parts, stereo at 44100 Hz, until the function returns false. */
+void Decode(const std::string& path, const std::function<bool(std::span<const i16>)>& take) {
+  const auto read = [&](u32 channels, u32 rate, auto next) {
     if (channels < 1 || channels > 8 || rate < 8000 || rate > 192000) return;
-    const u64 most = std::min<u64>(kMostSamples, static_cast<u64>((kLongest + 1) * rate) * channels);
-    constexpr size_t kPart = 1u << 16;
-    while (pcm.size() < most) {
-      const size_t have = pcm.size();
-      pcm.resize(have + kPart * channels);
-      const u64 got = next(kPart, pcm.data() + have);
-      pcm.resize(have + static_cast<size_t>(got) * channels);
-      if (got < kPart) break;
+    constexpr size_t kPart = 1u << 15;
+    Converter converter(channels, rate);
+    std::vector<i16> part(kPart * channels);
+    for (bool more = true; more;) {
+      const size_t got = static_cast<size_t>(next(kPart, part.data()));
+      more = got == kPart;
+      if (!take(converter.Add(std::span<const i16>(part).first(got * channels), !more))) return;
     }
   };
   const std::string end = Ending(path);
   if (end == "mp3") {
     auto mp3 = std::make_unique<drmp3>();
-    if (drmp3_init_file(mp3.get(), path.c_str(), nullptr)) {
-      channels = mp3->channels, rate = mp3->sampleRate;
-      read([&](u64 n, i16* to) { return drmp3_read_pcm_frames_s16(mp3.get(), n, to); });
-      drmp3_uninit(mp3.get());
-    }
+    if (!drmp3_init_file(mp3.get(), path.c_str(), nullptr)) return;
+    read(mp3->channels, mp3->sampleRate, [&](u64 n, i16* to) { return drmp3_read_pcm_frames_s16(mp3.get(), n, to); });
+    drmp3_uninit(mp3.get());
   } else if (end == "flac") {
-    if (drflac* const flac = drflac_open_file(path.c_str(), nullptr)) {
-      channels = flac->channels, rate = flac->sampleRate;
-      read([&](u64 n, i16* to) { return drflac_read_pcm_frames_s16(flac, n, to); });
-      drflac_close(flac);
-    }
+    drflac* const flac = drflac_open_file(path.c_str(), nullptr);
+    if (!flac) return;
+    read(flac->channels, flac->sampleRate, [&](u64 n, i16* to) { return drflac_read_pcm_frames_s16(flac, n, to); });
+    drflac_close(flac);
   } else if (end == "wav") {
     drwav wav;
-    if (drwav_init_file(&wav, path.c_str(), nullptr)) {
-      channels = wav.channels, rate = wav.sampleRate;
-      read([&](u64 n, i16* to) { return drwav_read_pcm_frames_s16(&wav, n, to); });
-      drwav_uninit(&wav);
+    if (!drwav_init_file(&wav, path.c_str(), nullptr)) return;
+    read(wav.channels, wav.sampleRate, [&](u64 n, i16* to) { return drwav_read_pcm_frames_s16(&wav, n, to); });
+    drwav_uninit(&wav);
+  }
+}
+
+constexpr size_t kLongestSamples = static_cast<size_t>(kLongest * kRate) * 2, kFadeSamples = static_cast<size_t>(kFade * kRate) * 2;
+
+/**
+ * Plays a song whose length, tempo and volume are known: its beginning is handed over at once, and the rest is filled
+ * in while it plays. Stops when another song is wanted.
+ */
+void Stream(const std::string& path, E4Song song, double gain) {
+  const auto sound = std::make_shared<E4Sound>();
+  sound->pcm.resize(static_cast<size_t>(std::lround(song.seconds * kRate)) * 2);
+  sound->song = std::move(song);
+  const size_t size = sound->pcm.size(), begin = std::min(size, size_t{kRate} * 2 * 2);  // two seconds
+  const bool cut = size + 2 >= kLongestSamples;
+  size_t have = 0;
+  bool told = false;
+  const auto tell = [&] {
+    if (told) return;
+    told = true;
+    std::lock_guard lock(g_mutex);
+    if (g_wanted.empty()) g_done = sound;
+  };
+  Decode(path, [&](std::span<const i16> part) {
+    for (size_t i = 0; i < part.size() && have < size; ++i, ++have) {
+      const double fade = cut && size - have < kFadeSamples ? static_cast<double>(size - have) / static_cast<double>(kFadeSamples) : 1;
+      sound->pcm[have] = static_cast<i16>(part[i] * gain * fade);
     }
-  }
-  if (pcm.empty()) return pcm;
-  pcm = Convert(std::move(pcm), channels, rate);
-  const size_t longest = static_cast<size_t>(kLongest * kRate) * 2, fade = static_cast<size_t>(kFade * kRate) * 2;
-  if (pcm.size() > longest) {
-    pcm.resize(longest);
-    for (size_t i = 0; i < fade; ++i) pcm[longest - 1 - i] = static_cast<i16>(static_cast<float>(pcm[longest - 1 - i]) * static_cast<float>(i) / static_cast<float>(fade));
-  }
+    if (have >= begin) tell();
+    return have < size && !g_newer;
+  });
+  if (have > 0) tell();
+}
+
+/** Decodes a whole song and finds its length, tempo and volume. False when another song is wanted first. */
+bool Learn(const std::string& path, const std::string& file, Known& known) {
+  std::vector<i16> pcm;
+  Decode(path, [&](std::span<const i16> part) {
+    pcm.insert(pcm.end(), part.begin(), part.end());
+    return pcm.size() < kLongestSamples && !g_newer;
+  });
+  if (g_newer) return false;
+  if (pcm.size() > kLongestSamples) pcm.resize(kLongestSamples);
+  known.seconds = static_cast<double>(pcm.size() / 2) / kRate;
+  if (known.seconds < 10) return true;
   // New music is mastered far louder than the game's.
   constexpr double kLoudest = 5200;
   double sum = 0;
   for (const i16 value : pcm) sum += static_cast<double>(value) * value;
-  const double loudness = std::sqrt(sum / static_cast<double>(pcm.size()));
-  if (gain == 0) gain = std::min(1., kLoudest / std::max(loudness, 1.));
-  if (gain < 1) {
-    for (i16& value : pcm) value = static_cast<i16>(value * gain);
-  }
-  return pcm;
+  known.gain = std::min(1., kLoudest / std::max(1., std::sqrt(sum / static_cast<double>(pcm.size()))));
+  const double named = TempoInName(file);
+  const E4Tempo tempo = E4FindTempo(pcm, named);
+  known.bpm = tempo.bpm;
+  known.first_beat = tempo.first_beat;
+  REXLOG_INFO("own music: {:.2f} BPM{}, first beat at {:.3f}, {:.0f} s", known.bpm, named > 0 ? " from the name" : tempo.found ? "" : ", not sure", known.first_beat, known.seconds);
+  return true;
 }
 
 void Work() {
@@ -323,43 +374,40 @@ void Work() {
       return !file.empty();
     });
     g_wanted.clear();
+    g_newer = false;
+    const std::string path = Folder() + "/" + file;
     if (const auto preset = std::ranges::find(g_presets, file, &E4Song::file); preset != g_presets.end()) {
-      E4Song song = *preset;
+      const E4Song song = *preset;
       lock.unlock();
-      std::vector<i16> pcm = Decode(Folder() + "/" + file, song.gain);
+      Stream(path, song, song.gain);
       lock.lock();
-      if (!pcm.empty() && g_wanted.empty()) g_done = std::make_unique<E4Sound>(E4Sound{std::move(song), std::move(pcm)});
       continue;
     }
-    const auto known = g_known.find(file);
-    const Known before = known != g_known.end() ? known->second : Known{};
-    lock.unlock();
-    const std::string path = Folder() + "/" + file;
-    struct stat info {};
-    const u64 size = stat(path.c_str(), &info) == 0 ? static_cast<u64>(info.st_size) : 0;
-    std::vector<i16> pcm = Decode(path, 0);
-    Known now{size, static_cast<double>(pcm.size() / 2) / kRate, before.bpm, before.first_beat};
-    const bool good = now.seconds >= 10;
-    const double named = TempoInName(file);
-    if (good && (before.size != size || before.bpm == 0 || (named > 0 && std::abs(named - before.bpm) > .001))) {
-      const E4Tempo tempo = E4FindTempo(pcm, named);
-      now.bpm = tempo.bpm;
-      now.first_beat = tempo.first_beat;
-      REXLOG_INFO("own music: {:.2f} BPM{}, first beat at {:.3f}, {:.0f} s", now.bpm, named > 0 ? " from the name" : tempo.found ? "" : ", not sure", now.first_beat, now.seconds);
-    }
-    lock.lock();
-    if (good) {
-      g_known[file] = now;
+    auto song = std::ranges::find(g_songs, file, &E4Song::file);
+    if (song == g_songs.end()) continue;
+    if (song->seconds == 0) {
+      Known known;
+      known.size = song->size;
+      lock.unlock();
+      const bool done = Learn(path, file, known);
+      lock.lock();
+      if (!done) continue;
+      song = std::ranges::find(g_songs, file, &E4Song::file);
+      if (song == g_songs.end()) continue;
+      song->bad = known.seconds < 10;
+      if (song->bad) continue;
+      song->seconds = known.seconds;
+      song->bpm = known.bpm;
+      song->first_beat = known.first_beat;
+      song->gain = known.gain;
+      g_known[file] = known;
       WriteCache();
     }
-    const auto song = std::ranges::find(g_songs, file, &E4Song::file);
-    if (song == g_songs.end()) continue;
-    song->bad = !good;
-    if (!good) continue;
-    song->seconds = now.seconds;
-    song->bpm = now.bpm;
-    song->first_beat = now.first_beat;
-    if (wanted && g_wanted.empty()) g_done = std::make_unique<E4Sound>(E4Sound{*song, std::move(pcm)});
+    if (!wanted || !g_wanted.empty()) continue;
+    const E4Song ready = *song;
+    lock.unlock();
+    Stream(path, ready, ready.gain);
+    lock.lock();
   }
 }
 
@@ -421,6 +469,7 @@ void E4SongsScan() {
     song.seconds = known->second.seconds;
     song.bpm = known->second.bpm;
     song.first_beat = known->second.first_beat;
+    song.gain = known->second.gain;
   }
   g_songs = std::move(songs);
   Run();
@@ -441,11 +490,12 @@ std::vector<E4Song> E4Songs() {
 void E4SongLoad(const std::string& file) {
   std::lock_guard lock(g_mutex);
   g_wanted = file;
+  g_newer = true;
   g_done.reset();
   g_wake.notify_all();
 }
 
-std::unique_ptr<E4Sound> E4SongTake() {
+std::shared_ptr<E4Sound> E4SongTake() {
   std::lock_guard lock(g_mutex);
   return std::move(g_done);
 }

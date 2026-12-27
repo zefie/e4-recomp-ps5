@@ -3,9 +3,11 @@
 // See e4_songs.cpp for the files.
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <span>
 #include <string>
 #include <memory>
 #include <string_view>
@@ -39,8 +41,9 @@ constexpr u32 kRunsPresets = 5;
 struct Track {
   std::u16string title, artist, kind, number;
   double bpm = 120, first_beat = 0;
-  std::vector<i16> pcm;
-  double Seconds() const { return static_cast<double>(pcm.size() / 2) / 44100; }
+  std::shared_ptr<const E4Sound> sound;
+  std::span<const i16> Pcm() const { return sound ? std::span<const i16>(sound->pcm) : std::span<const i16>(); }
+  double Seconds() const { return static_cast<double>(Pcm().size() / 2) / 44100; }
   u32 Bars() const { return static_cast<u32>(std::max(0., Seconds() - first_beat) * bpm / 60 / kBeatsPerBar); }
 };
 Track g_track;  // the one that plays, or is next
@@ -62,6 +65,7 @@ bool g_user = false;            // the player's songs
 std::vector<E4Song> g_songs;    // as listed. The game's own two are empty
 size_t g_song = 0;
 bool Ours() { return g_user || g_song >= kGamePresets; }
+std::chrono::steady_clock::time_point g_chosen;  // when
 bool g_loading = false;         // the chosen one has not started yet
 int g_texts = 0;                // drawn so far in this pass of the list
 
@@ -176,9 +180,9 @@ REX_HOOK_RAW(sub_8228BBC0) {
   const u32 cue = ctx.r3.u32;
   const bool before = g_ours;
   // A restart asks for the cue that this track took the place of.
-  g_ours = g_marked && !g_track.pcm.empty() && (g_force || (InPresetGame(base) && (cue == 5 || cue == kCue)) || (g_restart && g_ours && cue == kCue));
+  g_ours = g_marked && !g_track.Pcm().empty() && (g_force || (InPresetGame(base) && (cue == 5 || cue == kCue)) || (g_restart && g_ours && cue == kCue));
   if (g_ours) {
-    rex::kernel::SetXMAOverride(g_marks, g_track.pcm);
+    rex::kernel::SetXMAOverride(g_marks, g_track.Pcm());
     ctx.r3.u64 = kCue;
     REXLOG_INFO("{}: playing", g_user ? "own music" : "added preset");
   } else {
@@ -273,16 +277,18 @@ std::u16string Shorter(const std::u16string& text) {
 void ChooseSong(size_t song) {
   g_song = song;
   g_loading = Ours();
+  g_chosen = std::chrono::steady_clock::now();
   if (g_loading) E4SongLoad(g_songs[song].file);
 }
 
 /** Starts the chosen song when its sound is there. */
 void StartSong(PPCContext& ctx, u8* base) {
   if (g_songs.empty() || !g_loading) return;
-  std::unique_ptr<E4Sound> sound = E4SongTake();
+  std::shared_ptr<E4Sound> sound = E4SongTake();
   if (!sound || sound->song.file != g_songs[g_song].file) return;
   g_loading = false;
   rex::kernel::SetXMAOverride({}, {});  // the old samples are not used from here on
+  REXLOG_INFO("song {} is there after {:.2f} s", g_song + 1, std::chrono::duration<double>(std::chrono::steady_clock::now() - g_chosen).count());
   g_track.title = Shorter(sound->song.title);
   g_track.artist = Shorter(sound->song.artist);
   g_track.kind = g_track.number = u"Ur Muzik";
@@ -293,7 +299,7 @@ void StartSong(PPCContext& ctx, u8* base) {
   }
   g_track.bpm = sound->song.bpm;
   g_track.first_beat = sound->song.first_beat;
-  g_track.pcm = std::move(sound->pcm);
+  g_track.sound = std::move(sound);
   PlayCue(ctx, base, kCue, true);
 }
 
