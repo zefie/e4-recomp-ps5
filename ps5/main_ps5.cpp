@@ -228,7 +228,7 @@ std::string PrepareGameCode(const std::string& package, const std::string& user,
       clock_gettime(CLOCK_MONOTONIC, &now);
       if (done % 8 == 0) CodeLog("%zu of %zu after %ld s", done, total, static_cast<long>(now.tv_sec - start.tv_sec));
       e4::SetProgress(done, total);
-      if (total) e4::SetMusicLoop(done * 100 / total / 15);  // the next one at 15, 30, 45, 60, 75 and 90 %
+      if (total && !screen) e4::SetMusicLoop(done * 100 / total / 15);  // else the bar does it
       const size_t quarter = screen ? 0 : total ? done * 4 / total : 0;
       if (quarter > told && quarter < 4) {
         told = quarter;

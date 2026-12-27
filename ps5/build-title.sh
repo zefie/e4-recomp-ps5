@@ -43,7 +43,7 @@ if [ $public ]; then
   llvm=$O/build/ps5/llvm; llvm_src=$llvm/llvm-project-18.1.8.src
   [ -f $llvm/target/lib/libclangCodeGen.a ] || { echo "build LLVM first: $O/ps5/tools/build-llvm-ps5.sh"; exit 1; }
   $cxx -I$P/ondevice -c $P/ondevice/gamecode_link.cpp -o $build/obj/gamecode_link.o &
-  $cxx -c $P/ps5/progress_screen.cpp -o $build/obj/progress_screen.o &
+  $cxx -I$P/ondevice -c $P/ps5/progress_screen.cpp -o $build/obj/progress_screen.o &
   $cxx -I$P/ondevice -c $P/ps5/progress_music.cpp -o $build/obj/progress_music.o &
   $cxx -I$P/ondevice -I$G/thirdparty/FFmpeg -c $P/ondevice/stage_loop.cpp -o $build/obj/gamecode_stage_loop.o &
   $cxx -DE4_PROGRESS_TEXT=\"$P/ps5/progress_text.bin\" -c $P/ps5/progress_draw.cpp -o $build/obj/progress_draw.o &

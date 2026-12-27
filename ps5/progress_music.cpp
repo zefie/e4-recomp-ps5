@@ -3,6 +3,7 @@
 #include <pthread.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -30,6 +31,7 @@ constexpr int kRecords = 16;
 constexpr size_t kRecordSize = 120;
 
 std::unique_ptr<LoopPlayer> g_player;
+std::atomic<size_t> g_loop{0};
 int g_port = -1, g_pad = -1;
 pthread_t g_thread;
 
@@ -52,6 +54,7 @@ bool SquarePressed() {
 void* Play(void*) {
   alignas(64) int16_t pcm[kGrain * 2];
   for (bool more = true; more;) {
+    g_player->SetLoop(g_loop);
     more = g_player->Fill(pcm, kGrain);
     if (sceAudioOutOutput(g_port, pcm) < 0) break;
     if (SquarePressed()) g_player->ToggleMute();
@@ -78,7 +81,7 @@ void PlayMusic(StageLoops loops) {
 }
 
 void SetMusicLoop(size_t loop) {
-  if (g_port >= 0) g_player->SetLoop(loop);
+  g_loop = loop;  // the thread that plays takes it from there
 }
 
 void StopMusic() {

@@ -1,4 +1,5 @@
 #include "progress_screen.h"
+#include "progress_music.h"
 
 #include <pthread.h>
 #include <unistd.h>
@@ -69,6 +70,8 @@ void* Draw(void*) {
       Flush(pixels, {0, 0, kScreenWidth, kScreenHeight});
     }
     double part = shown;
+    // The music goes by what the bar shows: its next part at 15, 30, 45, 60, 75 and 90 %.
+    if (screen == Screen::kMake) SetMusicLoop(static_cast<size_t>(shown * 100) / 15);
     if (screen == Screen::kCopy) part = total ? static_cast<double>(done) / static_cast<double>(total) : 0;
     if (screen == Screen::kWait || screen == Screen::kWrong) part = -1;
     Flush(pixels, DrawProgress(pixels, part, now));

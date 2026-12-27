@@ -17,8 +17,9 @@ namespace e4 {
 
 namespace {
 
-// From the stage's beginning to its end. Loops 10 and 17 are only half as long.
-constexpr std::string_view kCues[] = {"CallN02L01P00", "CallN02L05P00", "CallN02L09P00", "CallN02L13P00", "CallN02L18P00", "CallN02L22P00", "CallN02L27P00"};
+// From a quiet start over slower beats to fast ones. Loop 13, the last, is close to a drumroll and the loudest.
+// Loops 10 and 17 would not do: they are only half as long.
+constexpr std::string_view kCues[] = {"CallN02L01P00", "CallN02L05P00", "CallN02L09P00", "CallN02L18P00", "CallN02L27P00", "CallN02L22P00", "CallN02L13P00"};
 static_assert(std::size(kCues) == std::tuple_size_v<StageLoops>);
 constexpr size_t kPacket = 2048, kPacketHeader = 4, kFrameSamples = 512, kDecoderDelay = 192;
 
