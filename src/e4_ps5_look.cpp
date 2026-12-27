@@ -223,6 +223,122 @@ void PatchButtonWords(u8* base) {
   REXLOG_INFO("texts: {} of {} other texts changed", changed, std::size(kButtonWords));
 }
 
+// Texts with a button's letter in quotes, and the name that goes there: 'A' or 'B'.
+struct QuotedButton {
+  u32 address;
+  std::u16string_view name;
+};
+constexpr QuotedButton kQuotedButtons[] = {
+    {0x821D8170, u"Cross"},
+    {0x821DA170, u"Croix"},
+    {0x821DB170, u"Croce"},
+    {0x821DC170, u"Kreuz"},
+    {0x821DD170, u"Cruz"},
+    {0x821DE170, u"Cruz"},
+    {0x821DEE70, u"Circle"},
+    {0x821E0E70, u"Rond"},
+    {0x821E1E70, u"Cerchio"},
+    {0x821E2E70, u"Kreis"},
+    {0x821E3E70, u"Círculo"},
+    {0x821E4E70, u"Círculo"},
+    {0x821F3C70, u"Cross"},
+    {0x821F5C70, u"Croix"},
+    {0x821F6C70, u"Croce"},
+    {0x821F7C70, u"Kreuz"},
+    {0x821F8C70, u"Cruz"},
+    {0x821F9C70, u"Cruz"},
+    {0x82210830, u"Circle"},
+    {0x82212830, u"Rond"},
+    {0x82213830, u"Cerchio"},
+    {0x82214830, u"Kreis"},
+    {0x82215830, u"Círculo"},
+    {0x82216830, u"Círculo"},
+    {0x822249EC, u"X"},
+    {0x82224A18, u"X"},
+    {0x82224A58, u"X"},
+    {0x82224A8C, u"X"},
+    {0x82224AC4, u"X"},
+    {0x82224AF8, u"X"},
+};
+void PatchQuotedButtons(u8* base) {
+  for (const QuotedButton& button : kQuotedButtons) {
+    std::u16string text;
+    for (const u8* p = base + button.address; text.size() < 128 && Char(p); p += 2) text += Char(p);
+    size_t at = text.find(u"'A'");
+    if (at == std::u16string::npos) at = text.find(u"'B'");
+    if (at == std::u16string::npos) continue;
+    E4SetText(base, button.address, text.replace(at + 1, 1, button.name));
+  }
+}
+
+// S4's help page told how to record from the Xbox's music player. Eight lines from the third on, 0x100 apart.
+// The third of them and the last are headlines.
+struct HelpPage {
+  u32 address;
+  std::u16string_view lines[8];
+};
+constexpr HelpPage kMusicHelp[] = {
+    {0x82201B70,
+     {u"To begin, copy your songs into the 'music' folder next to eboot.bin.",
+      u"(MP3, FLAC or WAV files. FTP or a USB drive will do.)",
+      u"Your Own Songs in S4 Mode",
+      u"The game finds the beat of each song by itself.",
+      u"If it gets one wrong, put the tempo in its name: 'My Song 128bpm.mp3'.",
+      u"Moving through the list plays each song.",
+      u"Songs longer than 5:14 fade out there.",
+      u"Now choose 'Play Wiz Ur Muzik' in the S4 menu!"}},
+    {0x82203B70,
+     {u"Copiez d'abord vos morceaux dans le dossier 'music', à côté d'eboot.bin.",
+      u"(Fichiers MP3, FLAC ou WAV, par FTP ou clé USB.)",
+      u"Vos propres morceaux en mode S4",
+      u"Le jeu trouve lui-même le rythme de chaque morceau.",
+      u"S'il se trompe, ajoutez le tempo au nom : 'Mon titre 128bpm.mp3'.",
+      u"Parcourez la liste pour écouter chaque morceau.",
+      u"Au-delà de 5:14, le morceau s'arrête en fondu.",
+      u"Choisissez 'Jouez avec notre musique' dans le menu S4 !"}},
+    {0x82204B70,
+     {u"Per iniziare, copia i brani nella cartella 'music' accanto a eboot.bin.",
+      u"(File MP3, FLAC o WAV, via FTP o chiavetta USB.)",
+      u"I tuoi brani in modalità S4",
+      u"Il gioco trova da solo il ritmo di ogni brano.",
+      u"Se sbaglia, scrivi il tempo nel nome: 'Mio brano 128bpm.mp3'.",
+      u"Scorri la lista per ascoltare ogni brano.",
+      u"I brani più lunghi di 5:14 sfumano in quel punto.",
+      u"Ora scegli 'Gioca Con la Tua Musica' nel menu S4!"}},
+    {0x82205B70,
+     {u"Kopieren Sie zuerst Ihre Songs in den Ordner 'music' neben eboot.bin.",
+      u"(MP3, FLAC oder WAV, per FTP oder USB-Stick.)",
+      u"Eigene Songs im S4-Modus",
+      u"Das Spiel findet den Takt jedes Songs von selbst.",
+      u"Stimmt er nicht, hilft das Tempo im Namen: 'Mein Song 128bpm.mp3'.",
+      u"Beim Blättern in der Liste wird jeder Song gespielt.",
+      u"Songs über 5:14 werden dort ausgeblendet.",
+      u"Wählen Sie nun 'Spiel mit unserer Musik' im S4-Menü!"}},
+    {0x82206B70,
+     {u"Primero copia tus canciones en la carpeta 'music', junto a eboot.bin.",
+      u"(Archivos MP3, FLAC o WAV, por FTP o memoria USB.)",
+      u"Tus canciones en el modo S4",
+      u"El juego encuentra solo el ritmo de cada canción.",
+      u"Si se equivoca, pon el tempo en el nombre: 'Mi canción 128bpm.mp3'.",
+      u"Recorre la lista para escuchar cada canción.",
+      u"Las canciones de más de 5:14 se desvanecen ahí.",
+      u"¡Ahora elige 'Juega con tu música' en el menú S4!"}},
+    {0x82207B70,
+     {u"Primeiro copia as tuas músicas para a pasta 'music', junto a eboot.bin.",
+      u"(Ficheiros MP3, FLAC ou WAV, por FTP ou pen USB.)",
+      u"As tuas músicas no Modo S4",
+      u"O jogo encontra sozinho o ritmo de cada música.",
+      u"Se errar, põe o tempo no nome: 'Minha faixa 128bpm.mp3'.",
+      u"Percorre a lista para ouvir cada música.",
+      u"As músicas com mais de 5:14 desvanecem aí.",
+      u"Agora escolhe 'Jogar com a Tua Música' no menu S4!"}},
+};
+void PatchMusicHelp(u8* base) {
+  for (const HelpPage& page : kMusicHelp) {
+    for (u32 i = 0; i < std::size(page.lines); ++i) E4SetText(base, page.address + i * 0x100, page.lines[i]);
+  }
+}
+
 // The credits: 122 lines of {position, hue, scale, font, text}. The original team's end at the line of dashes,
 // and the Xbox LIVE Arcade team's begin behind it. Ours go between, so those behind move down.
 struct Line {
@@ -260,6 +376,8 @@ void MoveCredits(u8* base) {
 void E4LookStart(u8* base) {
   PatchTexts(base);
   PatchButtonWords(base);
+  PatchMusicHelp(base);
+  PatchQuotedButtons(base);
   MoveCredits(base);
 }
 
@@ -280,7 +398,7 @@ REX_HOOK_RAW(sub_822CD0B8) {
 }
 REX_EXTERN(__imp__sub_823B5A20);
 REX_HOOK_RAW(sub_823B5A20) {
-  E4PresetText(ctx, base);
+  if (E4PresetText(ctx, base)) return;
   if (g_connecting && ctx.r7.u32) {
     u8* const p = base + ctx.r7.u32;
     std::u16string text;

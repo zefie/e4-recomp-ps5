@@ -16,7 +16,7 @@ endif ()
 rexglue_project(e4 OUTPUT_DIR generated/default)
 
 # Host sources. src/main.cpp stays on the executable.
-set(E4_HOST_SOURCES src/e4_hooks.cpp src/e4_online.cpp src/e4_online_linux.cpp src/e4_ps5_look.cpp src/e4_relay.cpp src/e4_versus.cpp src/e4_achievements.cpp src/e4_preset.cpp)
+set(E4_HOST_SOURCES src/e4_hooks.cpp src/e4_online.cpp src/e4_online_linux.cpp src/e4_ps5_look.cpp src/e4_relay.cpp src/e4_versus.cpp src/e4_achievements.cpp src/e4_preset.cpp src/e4_songs.cpp src/e4_tempo.cpp)
 set_source_files_properties(src/e4_ps5_look.cpp PROPERTIES COMPILE_DEFINITIONS "E4_ART=\"${CMAKE_CURRENT_SOURCE_DIR}/src/e4_art.bin\"" OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/e4_art.bin)
 
 # OBJECT and never STATIC, an archive drops the REX_EXPORT symbols.

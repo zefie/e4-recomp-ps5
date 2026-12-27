@@ -27,7 +27,7 @@ void E4AchievementsInput(u8* base, u32 state);
 
 // e4_preset.cpp
 void E4PresetStart(rex::kernel::TitleRuntime& title);
-void E4PresetText(PPCContext& ctx, u8* base);
+bool E4PresetText(PPCContext& ctx, u8* base);
 void E4PresetFrame(PPCContext& ctx, u8* base);
 
 // e4_ps5_look.cpp

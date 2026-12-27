@@ -4,6 +4,7 @@
 //   PPSA58410/userdata/user         saves and shader caches
 //   PPSA58410/userdata/gamecode     the game's code, made from the package on the first start
 //   PPSA58410/userdata/boot.cache   the explosion sprites the game draws on its first start
+//   PPSA58410/music              the player's MP3, FLAC and WAV files for S4
 //   PPSA58410/userdata/args.txt     optional, one extra setting per line, for testing.
 //                                   scale=1, 2 or 3 draws at 720p, 1440p or 4K (the default)
 #include <cstdarg>
@@ -227,7 +228,7 @@ std::string PrepareGameCode(const std::string& package, const std::string& user,
       clock_gettime(CLOCK_MONOTONIC, &now);
       if (done % 8 == 0) CodeLog("%zu of %zu after %ld s", done, total, static_cast<long>(now.tv_sec - start.tv_sec));
       e4::SetProgress(done, total);
-      if (total) e4::SetMusicLoop(done * 4 / total);
+      if (total) e4::SetMusicLoop(done * 100 / total / 15);  // the next one at 15, 30, 45, 60, 75 and 90 %
       const size_t quarter = screen ? 0 : total ? done * 4 / total : 0;
       if (quarter > told && quarter < 4) {
         told = quarter;
@@ -310,7 +311,6 @@ int main() {
   const std::string licence = "--kernel.license_mask=" + std::to_string(LicenceBits(package));
 #endif
   setenv("E4_FPS", "1", 0);
-  setenv("E4_PRESET_MUSIC", "/app0/music/new-genesis-remaster.flac", 0);
   // The driver's own cache would go in /app0, which takes no writes.
   setenv("MESA_SHADER_CACHE_DISABLE", "true", 1);
   std::vector<std::string> arguments = {
@@ -340,6 +340,11 @@ int main() {
   if (online) {
     setenv("E4_ONLINE_FOLDER", user.c_str(), 1);
   }
+  // The player's songs for S4. The folder itself, since /app0 may not show a file that comes later.
+  const std::string music = user.substr(0, user.rfind('/')) + "/music";
+  mkdir(music.c_str(), 0777);
+  setenv("E4_MUSIC_FOLDER", music.c_str(), 1);
+  setenv("E4_MUSIC_CACHE", (user + "/music.txt").c_str(), 1);
   arguments.push_back("--gpu.resolution_scale_x=" + std::to_string(scale));
   arguments.push_back("--gpu.resolution_scale_y=" + std::to_string(scale));
   if (scale == 1) {

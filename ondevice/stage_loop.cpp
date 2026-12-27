@@ -17,7 +17,9 @@ namespace e4 {
 
 namespace {
 
-constexpr std::string_view kCues[] = {"CallN02L01P00", "CallN02L02P00", "CallN02L03P00", "CallN02L04P00"};
+// From the stage's beginning to its end. Loops 10 and 17 are only half as long.
+constexpr std::string_view kCues[] = {"CallN02L01P00", "CallN02L05P00", "CallN02L09P00", "CallN02L13P00", "CallN02L18P00", "CallN02L22P00", "CallN02L27P00"};
+static_assert(std::size(kCues) == std::tuple_size_v<StageLoops>);
 constexpr size_t kPacket = 2048, kPacketHeader = 4, kFrameSamples = 512, kDecoderDelay = 192;
 
 struct Bytes : std::vector<uint8_t> {
@@ -173,15 +175,21 @@ bool ReadStageLoops(rex::filesystem::IFileSystem& files, StageLoops& loops) {
 }
 
 bool LoopPlayer::Fill(int16_t* out, size_t frames) {
-  constexpr float kFadeIn = 1.f / 48000, kFadeOut = 1.f / (48000 * 5 / 2), kMute = 1.f / 4800;
+  constexpr float kFadeIn = 1.f / 48000, kFadeOut = 1.f / (48000 * 5 / 2), kMute = 1.f / 4800, kBlend = 1.f / 480;
   for (size_t i = 0; i < frames; ++i) {
     volume_ = std::clamp(volume_ + (stop_ ? -kFadeOut : kFadeIn), 0.f, 1.f);
     sound_ = std::clamp(sound_ + (mute_ ? -kMute : kMute), 0.f, 1.f);
-    for (size_t c = 0; c < 2; ++c) out[i * 2 + c] = static_cast<int16_t>(static_cast<float>(loops_[loop_][at_ * 2 + c]) * volume_ * sound_ * .7f);
-    // The halves of a phrase are alike, so a change need not wait for its end.
-    if (++at_ == kPhraseFrames || (at_ == kPhraseFrames / 2 && loop_ != next_)) {
-      at_ = 0;
-      loop_ = next_;
+    blend_ = std::min(blend_ + kBlend, 1.f);
+    for (size_t c = 0; c < 2; ++c) {
+      const float sample = std::lerp(static_cast<float>(loops_[before_][at_ * 2 + c]), static_cast<float>(loops_[loop_][at_ * 2 + c]), blend_);
+      out[i * 2 + c] = static_cast<int16_t>(sample * volume_ * sound_ * .7f);
+    }
+    // The loops have the same bars, so another one goes on from the same place at the next of the four.
+    if (++at_ == kPhraseFrames) at_ = 0;
+    if (const size_t next = next_; at_ % (kPhraseFrames / 4) == 0 && loop_ != next) {
+      before_ = loop_;
+      loop_ = next;
+      blend_ = 0;
     }
   }
   return !stop_ || (volume_ > 0 && sound_ > 0);

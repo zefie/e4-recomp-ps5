@@ -16,8 +16,8 @@ minutes, once.
 |---|---|
 | Single player, sound, vibration | works |
 | 4K at 60 fps | works; `scale=1` or `scale=2` in `args.txt` for less |
-| S4 with the built-in songs | works, with room for a third one |
-| S4 with your own music | not there yet |
+| S4 with the built-in songs | works, and more can be added |
+| S4 with your own music | works |
 | Online leaderboards | work, on this project's own server |
 | Versus, player match | hosting and joining work, through the project's relay |
 | Versus, ranked match | not tried yet, and results do not reach the leaderboards |
@@ -32,6 +32,12 @@ It also changes what the player sees: PlayStation button pictures, a start scree
 - `scale=1`, `2` or `3`: draws in 720p, 1440p or 4K (the default)
 - `rumble=0` to `100`: vibration strength in percent, 35 without it
 - `online=0`: no leaderboards or versus, and nothing is sent
+
+## Your own music in S4
+
+Put MP3, FLAC or WAV files into the `music` folder next to `eboot.bin` and choose "Play Wiz Ur Muzik". The game finds
+the tempo of each by itself. If it is wrong, put the right one in the file's name, like `Song [128].mp3`. Songs whose
+tempo changes drift off the beat, and those over 5:14 fade out there.
 
 **Online play sends your PS5 profile name, your scores, and which versus games you host or join** to the server the app
 was built for. The name is public on the leaderboards.
@@ -103,8 +109,8 @@ compiler are in both and mean nothing.
 
 Copy `build/ps5-title/dist/PPSA58410`, or the one in `build/ps5-public`, to a `homebrew` folder on the console, and your package next to its `eboot.bin`.
 
-The third song of S4 is not in this repository. The PS5 build takes it from `music/new-genesis-remaster.flac`; without
-that file S4 shows its own two.
+The added preset songs of S4 are not in this repository. The PS5 build takes them from `music/presets`, and the list is
+in `E4PresetStart` in `src/e4_preset.cpp`. Without the files S4 shows its own two.
 
 ## What is where
 
@@ -112,7 +118,8 @@ that file S4 shows its own two.
 - `src/e4_ps5_look.cpp`: button pictures, texts and credits
 - `src/e4_online.cpp`: leaderboards
 - `src/e4_achievements.cpp`: achievement list and notifications
-- `src/e4_preset.cpp`: third song of S4, its waveform, and a fix for music that restarts by mistake
+- `src/e4_preset.cpp`: S4's song list, its waveform, and a fix for music that restarts by mistake
+- `src/e4_songs.cpp`, `src/e4_tempo.cpp`: the player's own songs for S4 and their tempo
 - `src/e4_versus.cpp`, `src/e4_relay.cpp`: versus sessions and their connection
 - `src/e4_https.cpp`: HTTPS for an installed title, which cannot load the system's
 - `ondevice/`: converts, compiles and links the game's code on the console
