@@ -15,7 +15,8 @@ def digits(size, width, height):
     for i, c in enumerate('0123456789%'): d.text((i * width + width // 2, height // 2), c, font=f, fill=255, anchor='mm')
     return im
 SCREENS = {  # a title and up to two notes, in the order of Screen in progress_screen.h
-    'make': ("Making the game's code from your package", 'This happens once and takes a few minutes. Please leave the game open.'),
+    'make': ("Making the game's code from your package", 'This happens once and takes a few minutes. Please leave the game open.',
+             'Square: music on or off'),
     'wait': ('Waiting for your copy of the game', 'Copy your Every Extend Extra Extreme package into the PPSA58410 folder, next to eboot.bin.',
              'Any file name will do. The game goes on by itself when the file is there.'),
     'copy': ('Your package is being copied', 'The game goes on by itself when all of it is there.'),

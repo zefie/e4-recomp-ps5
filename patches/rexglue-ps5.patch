@@ -113,6 +113,36 @@ index 6a34d27..dffa6f8 100644
                kInitOnly);
    REX_SETTING(bool, shared_pads, false, "Every pad feeds user 0", kInitOnly);
    REX_SETTING(bool, vibration, true, "Allow vibration");
+diff --git a/include/rex/kernel/xma_override.h b/include/rex/kernel/xma_override.h
+new file mode 100644
+index 0000000..5d9a8a7
+--- /dev/null
++++ b/include/rex/kernel/xma_override.h
+@@ -0,0 +1,24 @@
++#pragma once
++#include <span>
++
++#include <rex/types.h>
++
++namespace rex::kernel {
++
++/** Tells which part of a stream a 2048 byte XMA packet is. */
++struct XMAPacketMark {
++  u64 hash = 0;        /**< HashXMAPacket of the whole packet. */
++  u32 first_frame = 0; /**< Number in the stream of the first frame that begins in it. */
++};
++REX_KERNEL_API u64 HashXMAPacket(const u8* packet);
++
++/**
++ * Plays other sound in place of an XMA stream, wherever the title plays it from. It is stereo at the stream's own
++ * rate, and silence follows its end. A new call replaces the last one, and one without sound ends it.
++ *
++ * @param marks All packets of the stream, sorted by their hash. They must stay valid.
++ * @param pcm Interleaved samples, which must stay valid.
++ */
++REX_KERNEL_API void SetXMAOverride(std::span<const XMAPacketMark> marks, std::span<const i16> pcm);
++
++}  // namespace rex::kernel
 diff --git a/include/rex/module.h b/include/rex/module.h
 index bde950e..af37d6d 100644
 --- a/include/rex/module.h
@@ -3974,6 +4004,118 @@ index c7c9e48..a89102e 100644
      auto mapping_base = std::bit_cast<u8*>(uintptr_t{1} << n);
  #if REX_PLATFORM_LINUX
      // A view maps with MAP_FIXED and replaces any host mapping under it. The reservation takes the
+diff --git a/src/kernel/xma/context.cpp b/src/kernel/xma/context.cpp
+index bc641a1..7429291 100644
+--- a/src/kernel/xma/context.cpp
++++ b/src/kernel/xma/context.cpp
+@@ -14,8 +14,11 @@
+  */
+ 
+ #include <algorithm>
++#include <array>
+ #include <cmath>
+ #include <cstring>
++#include <mutex>
++#include <span>
+ 
+ #include "kernel/xma/context.h"
+ #include "kernel/xma/decoder.h"
+@@ -27,14 +30,70 @@
+ #include <rex/platform/sync.h>
+ 
+ #include <simde/x86/ssse3.h>
++#include <xxhash.h>
+ 
+ extern "C" {
+ #include "libavcodec/avcodec.h"
+ #include "libavutil/error.h"
+ }  // extern "C"
+ 
++#include <rex/kernel/xma_override.h>
++
+ namespace rex::kernel {
+ 
++namespace {
++
++struct Override {
++  std::mutex mutex;
++  std::span<const XMAPacketMark> marks;
++  std::span<const i16> pcm;
++};
++Override& TheOverride() {
++  static Override override;
++  return override;
++}
++
++}  // namespace
++
++u64 HashXMAPacket(const u8* packet) {
++  return XXH3_64bits(packet, 2048);
++}
++
++void SetXMAOverride(std::span<const XMAPacketMark> marks, std::span<const i16> pcm) {
++  Override& override = TheOverride();
++  std::lock_guard lock(override.mutex);
++  override.marks = marks;
++  override.pcm = pcm;
++}
++
++void XMAContext::ApplyOverride(const u8* packet, u32 frame_in_packet) {
++  Override& override = TheOverride();
++  std::lock_guard lock(override.mutex);
++  if (override.pcm.empty()) {
++    return;
++  }
++  const u64 hash = HashXMAPacket(packet);
++  const auto same = std::ranges::equal_range(override.marks, hash, {}, &XMAPacketMark::hash);
++  if (same.empty()) {
++    return;
++  }
++  // Packets of silence can be alike. Then the one that follows the last frame is meant.
++  u32 frame = same.front().first_frame + frame_in_packet;
++  for (const XMAPacketMark& mark : same) {
++    if (mark.first_frame + frame_in_packet == override_next_) {
++      frame = override_next_;
++    }
++  }
++  override_next_ = frame + 1;
++  // The decoder's output is this many samples behind the stream.
++  const i64 start = static_cast<i64>(frame) * kSamplesPerFrame - kDecoderStartPadding;
++  auto* const out = reinterpret_cast<be_i16*>(decoded_frame_.data());
++  for (u32 i = 0; i < kSamplesPerFrame * 2; ++i) {
++    const i64 at = start * 2 + i;
++    out[i] = at >= 0 && at < static_cast<i64>(override.pcm.size()) ? override.pcm[static_cast<size_t>(at)] : i16{0};
++  }
++}
++
+ const u32 XMAContext::kBitsPerPacketHeader;
+ const u32 XMAContext::kOutputMaxSizeBytes;
+ 
+@@ -653,6 +712,9 @@ void XMAContext::Decode(XMA_CONTEXT_DATA* data) {
+   if (decoded) {
+     ConvertFrame(reinterpret_cast<const u8**>(&av_frame_->data), static_cast<bool>(data->is_stereo),
+                  decoded_frame_.data());
++    if (data->is_stereo) {
++      ApplyOverride(packet, packet_info.current_frame);
++    }
+ 
+     const size_t pad_bytes = kDecoderStartPadding * kBytesPerSample << data->is_stereo;
+     const size_t carry_bytes = (kBytesPerFrameChannel << data->is_stereo) - pad_bytes;
+diff --git a/src/kernel/xma/context.h b/src/kernel/xma/context.h
+index 9072812..991c26c 100644
+--- a/src/kernel/xma/context.h
++++ b/src/kernel/xma/context.h
+@@ -312,6 +312,10 @@ class XMAContext {
+   u8 loop_frame_output_limit_ = 0;
+   bool loop_start_skip_pending_ = false;
+ 
++  /** Puts the sound of SetXMAOverride in decoded_frame_ when the packet is of the stream it is for. */
++  void ApplyOverride(const u8* packet, u32 frame_in_packet);
++  u32 override_next_ = 0;
++
+   bool carry_valid_ = false;
+   /**
+    * Pending limit and skip belong to the frame being assembled,
 diff --git a/src/ui/CMakeLists.txt b/src/ui/CMakeLists.txt
 index 5185079..1dc0e36 100644
 --- a/src/ui/CMakeLists.txt

@@ -12,6 +12,7 @@ class E4App : public rex::app::TitleApp {
  protected:
   rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
     E4AchievementsStart(title);
+    E4PresetStart(title);
     return TitleApp::OnTitleLaunch(title);
   }
   void OnTitleUnload(rex::kernel::TitleRuntime& title) override {

@@ -13,6 +13,7 @@
 #include <rex/memory/mapped_ptr.h>
 #include <rex/ppc/hook.h>
 
+#include "e4_online.h"
 #include "generated/default/e4_funcs.h"
 
 // art/make-art.py makes this file.
@@ -279,6 +280,7 @@ REX_HOOK_RAW(sub_822CD0B8) {
 }
 REX_EXTERN(__imp__sub_823B5A20);
 REX_HOOK_RAW(sub_823B5A20) {
+  E4PresetText(ctx, base);
   if (g_connecting && ctx.r7.u32) {
     u8* const p = base + ctx.r7.u32;
     std::u16string text;
@@ -439,4 +441,15 @@ REX_HOOK_RAW(sub_823B6488) {
   const u32 name = ctx.r4.u32;
   __imp__sub_823B6488(ctx, base);
   if (name && ctx.r3.u32) PutArt(base, reinterpret_cast<const char*>(base + name), ctx.r3.u32);
+}
+
+void E4SetText(u8* base, u32 address, std::u16string_view text) {
+  u8* const p = base + address;
+  Writable writable(p, p + (text.size() + 1) * 2, PROT_READ);
+  if (!writable) return;
+  for (size_t i = 0; i <= text.size(); ++i) {
+    const char16_t c = i < text.size() ? text[i] : u'\0';
+    p[i * 2] = static_cast<u8>(c >> 8);
+    p[i * 2 + 1] = static_cast<u8>(c);
+  }
 }

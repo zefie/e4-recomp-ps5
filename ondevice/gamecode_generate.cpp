@@ -1,5 +1,4 @@
 #include "gamecode_build.h"
-#include "stage_loop.h"
 
 #include <algorithm>
 #include <fstream>
@@ -70,7 +69,7 @@ static std::string Generate(const std::filesystem::path& package, const std::fil
       // Only for the wait, so nothing here may stop the conversion
       try {
         if (auto title = tools.Open(package)) {
-          if (std::vector<int16_t> loop = ReadStageLoop(title->GetRuntime().GetFileSystem()); !loop.empty()) music(std::move(loop));
+          if (StageLoops loops; ReadStageLoops(title->GetRuntime().GetFileSystem(), loops)) music(std::move(loops));
         }
       } catch (const std::exception&) {
       }

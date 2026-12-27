@@ -116,6 +116,7 @@ class E4App : public rex::app::TitleApp {
  protected:
   rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
     E4AchievementsStart(title);
+    E4PresetStart(title);
     return TitleApp::OnTitleLaunch(title);
   }
   void OnTitleUnload(rex::kernel::TitleRuntime& title) override {
@@ -226,14 +227,14 @@ std::string PrepareGameCode(const std::string& package, const std::string& user,
       clock_gettime(CLOCK_MONOTONIC, &now);
       if (done % 8 == 0) CodeLog("%zu of %zu after %ld s", done, total, static_cast<long>(now.tv_sec - start.tv_sec));
       e4::SetProgress(done, total);
+      if (total) e4::SetMusicLoop(done * 4 / total);
       const size_t quarter = screen ? 0 : total ? done * 4 / total : 0;
       if (quarter > told && quarter < 4) {
         told = quarter;
         Notify("Making the game's code: %zu%%", quarter * 25);
       }
-    }, [](std::vector<int16_t> loop) { e4::PlayMusic(std::move(loop)); });
-    if (why.empty()) usleep(400'000);  // to see the full bar
-    e4::StopMusic();
+    }, [](e4::StageLoops loops) { e4::PlayMusic(std::move(loops)); });
+    e4::StopMusic();  // fades out under the full bar
     e4::CloseProgress();
     if (!why.empty()) return why;
     if (!e4::LoadGameCode(folder, id, objects)) return "the finished code cannot be read back";
@@ -309,6 +310,7 @@ int main() {
   const std::string licence = "--kernel.license_mask=" + std::to_string(LicenceBits(package));
 #endif
   setenv("E4_FPS", "1", 0);
+  setenv("E4_PRESET_MUSIC", "/app0/music/new-genesis-remaster.flac", 0);
   // The driver's own cache would go in /app0, which takes no writes.
   setenv("MESA_SHADER_CACHE_DISABLE", "true", 1);
   std::vector<std::string> arguments = {

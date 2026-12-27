@@ -16,6 +16,8 @@ minutes, once.
 |---|---|
 | Single player, sound, vibration | works |
 | 4K at 60 fps | works; `scale=1` or `scale=2` in `args.txt` for less |
+| S4 with the built-in songs | works, with room for a third one |
+| S4 with your own music | not there yet |
 | Online leaderboards | work, on this project's own server |
 | Versus, player match | hosting and joining work, through the project's relay |
 | Versus, ranked match | not tried yet, and results do not reach the leaderboards |
@@ -101,11 +103,16 @@ compiler are in both and mean nothing.
 
 Copy `build/ps5-title/dist/PPSA58410`, or the one in `build/ps5-public`, to a `homebrew` folder on the console, and your package next to its `eboot.bin`.
 
+The third song of S4 is not in this repository. The PS5 build takes it from `music/new-genesis-remaster.flac`; without
+that file S4 shows its own two.
+
 ## What is where
 
 - `src/e4_hooks.cpp`: start screens, texts, boot cache and frame rate log
 - `src/e4_ps5_look.cpp`: button pictures, texts and credits
 - `src/e4_online.cpp`: leaderboards
+- `src/e4_achievements.cpp`: achievement list and notifications
+- `src/e4_preset.cpp`: third song of S4, its waveform, and a fix for music that restarts by mistake
 - `src/e4_versus.cpp`, `src/e4_relay.cpp`: versus sessions and their connection
 - `src/e4_https.cpp`: HTTPS for an installed title, which cannot load the system's
 - `ondevice/`: converts, compiles and links the game's code on the console

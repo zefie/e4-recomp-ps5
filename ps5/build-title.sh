@@ -24,6 +24,7 @@ $cxx "${server[@]}" -c $P/src/e4_online.cpp -o $build/obj/e4_online.o &
 $cxx -c $P/src/e4_relay.cpp -o $build/obj/e4_relay.o &
 $cxx -c $P/src/e4_versus.cpp -o $build/obj/e4_versus.o &
 $cxx -c $P/src/e4_achievements.cpp -o $build/obj/e4_achievements.o &
+$cxx -c $P/src/e4_preset.cpp -o $build/obj/e4_preset.o &
 $cxx "${server[@]}" -DE4_ART=\"$P/src/e4_art.bin\" -c $P/src/e4_ps5_look.cpp -o $build/obj/e4_ps5_look.o &
 $cxx -c $P/src/e4_online_ps5.cpp -o $build/obj/e4_online_ps5.o &
 # mbedTLS (Apache-2.0) from thirdparty: built once, for the leaderboards' HTTPS
@@ -41,7 +42,7 @@ if [ $public ]; then
   [ -f $llvm/target/lib/libclangCodeGen.a ] || { echo "build LLVM first: $O/ps5/tools/build-llvm-ps5.sh"; exit 1; }
   $cxx -I$P/ondevice -c $P/ondevice/gamecode_link.cpp -o $build/obj/gamecode_link.o &
   $cxx -c $P/ps5/progress_screen.cpp -o $build/obj/progress_screen.o &
-  $cxx -c $P/ps5/progress_music.cpp -o $build/obj/progress_music.o &
+  $cxx -I$P/ondevice -c $P/ps5/progress_music.cpp -o $build/obj/progress_music.o &
   $cxx -I$P/ondevice -I$G/thirdparty/FFmpeg -c $P/ondevice/stage_loop.cpp -o $build/obj/gamecode_stage_loop.o &
   $cxx -DE4_PROGRESS_TEXT=\"$P/ps5/progress_text.bin\" -c $P/ps5/progress_draw.cpp -o $build/obj/progress_draw.o &
   $cxx -I$P/ondevice -c $P/ondevice/gamecode_build.cpp -o $build/obj/gamecode_build.o &
@@ -64,7 +65,7 @@ mods=; for m in rexapu rexapu-ps5 rexhid rexhid-ps5 rexui rexui-ps5 rexkernel re
 game=$P/build/ps5-game/libe4game.a
 if [ $public ]; then
   python3 $P/ondevice/make-bridge.py llvm-nm-22 $P/ondevice/needs-ps5.txt $build/bridge.S \
-    $build/obj/{main_ps5,e4_hooks,e4_online,e4_relay,e4_versus,e4_achievements,e4_online_ps5,e4_ps5_look}.o
+    $build/obj/{main_ps5,e4_hooks,e4_online,e4_relay,e4_versus,e4_achievements,e4_preset,e4_online_ps5,e4_ps5_look}.o
   clang-18 --target=x86_64-sie-ps5 -c $build/bridge.S -o $build/obj/bridge.o
   game="$build/obj/bridge.o $(ls $build/obj/{gamecode_,progress_}*.o) $build/obj/embedded.o $build/obj/s8_compat.o $L/librexcodegen.a $llvm/target/lib/*.a"
   link_flags+=(--undefined=__register_frame)
@@ -72,7 +73,7 @@ fi
 rest=$(ls $L/*.a | grep -vE "rexcodegen|xenos-null|$(echo $mods | xargs -n1 basename | paste -sd'|')"; find $P/build/ps5-rex -name '*.a' -not -path "$L/*")
 $sdk/bin/prospero-lld -T $native/ps5-pie-unwind.ld -L $native --eh-frame-hdr --error-limit=${ERRS:-0} --Map=$build/title.map \
   --version-script $native/app-symbols.map --exclude-libs=ALL "${link_flags[@]}" -e _start -o $build/llvm-pie.elf \
-  $build/obj/{app_crt,app_cpp_runtime,main_ps5,e4_hooks,e4_online,e4_relay,e4_versus,e4_achievements,e4_online_ps5,e4_https,e4_ps5_look}.o --gc-sections --whole-archive $mods --no-whole-archive \
+  $build/obj/{app_crt,app_cpp_runtime,main_ps5,e4_hooks,e4_online,e4_relay,e4_versus,e4_achievements,e4_preset,e4_online_ps5,e4_https,e4_ps5_look}.o --gc-sections --whole-archive $mods --no-whole-archive \
   --start-group $game $build/libmbedtls.a $rest --end-group "${link_inputs[@]}" $agc --as-needed "${link_stubs[@]}"
 if [ $public ]; then
   names=$(llvm-nm-22 --defined-only $build/llvm-pie.elf | grep -cE ' [tTwWdDrR] _?_?(imp__)?sub_[0-9A-F]{8}$' || true)
@@ -83,6 +84,8 @@ $tool link --in $build/llvm-pie.elf --out $build/eboot.elf --stub-dir $sdk/targe
   --stub $build/stubs/libSceAgcDriver.so --stub $build/stubs/libSceIme.so --module-sdk 0x02000009 --companion-sdk 0x08050001 --file-name eboot.elf
 rm -rf $app; mkdir -p $app/sce_sys $app/sce_module
 $tool self --sign --in $build/eboot.elf --out $app/eboot.bin --magic 0x1D3D154F
+# S4's third preset, zefie's own song. The app does without it when the file is not there.
+[ ! -f $P/music/new-genesis-remaster.flac ] || { mkdir -p $app/music; cp $P/music/new-genesis-remaster.flac $app/music/; }
 cp $P/ps5/sce_sys/{param.json,icon0.png} $app/sce_sys/; cp $O/ps5/runtime/libc.prx $app/sce_module/
 $tool self --inspect --file $app/eboot.bin > /dev/null
 if [ $public ]; then

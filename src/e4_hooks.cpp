@@ -423,6 +423,7 @@ REX_HOOK_RAW(sub_8234E2F0) {
   static const bool enabled = std::getenv("E4_FPS") != nullptr;
   static double since = Now();
   static int frames = 0;
+  E4PresetFrame(ctx, base);
   E4AchievementsDraw(ctx, base);
   __imp__sub_8234E2F0(ctx, base);
   if (!g_startup) {

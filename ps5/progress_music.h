@@ -1,13 +1,14 @@
-// Plays the music of the first start until the engine needs the sound output.
+// Plays the music of the first start until the engine needs the sound output and the controller.
 #pragma once
-#include <cstdint>
-#include <vector>
+#include "stage_loop.h"
 
 namespace e4 {
 
-/** Repeats 48 kHz stereo in a thread of its own. Without a sound output nothing happens. */
-void PlayMusic(std::vector<int16_t> loop);
-/** Fades out and gives the output back. */
+/** Plays in a thread of its own, where Square turns the sound off and on. Without a sound output nothing happens. */
+void PlayMusic(StageLoops loops);
+/** The loop to go to within 4 seconds, on the beat. */
+void SetMusicLoop(size_t loop);
+/** Fades out and gives the output and the controller back. */
 void StopMusic();
 
 }  // namespace e4

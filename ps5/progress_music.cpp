@@ -3,14 +3,21 @@
 #include <pthread.h>
 
 #include <algorithm>
-#include <atomic>
 #include <cstdio>
+#include <cstring>
+#include <memory>
 
 extern "C" {
 int sceAudioOutInit(void);
 int sceAudioOutOpen(int user, int type, int index, unsigned frames, unsigned rate, unsigned format);
 int sceAudioOutOutput(int port, const void* pcm);
 int sceAudioOutClose(int port);
+int sceUserServiceInitialize(const void* params);
+int sceUserServiceGetInitialUser(int* user);
+int scePadInit(void);
+int scePadOpen(int user, int type, int index, const void* params);
+int scePadClose(int handle);
+int scePadRead(int handle, void* records, int capacity);
 }
 
 namespace e4 {
@@ -18,48 +25,71 @@ namespace e4 {
 namespace {
 
 constexpr size_t kGrain = 1024;  // long enough to stay fed while every core compiles
-constexpr int kFull = 48000;     // one second of fading
+constexpr uint32_t kSquare = 1u << 15, kIntercepted = 1u << 31;
+constexpr int kRecords = 16;
+constexpr size_t kRecordSize = 120;
 
-std::vector<int16_t> g_loop;
-std::atomic<bool> g_stop;
-int g_port = -1;
+std::unique_ptr<LoopPlayer> g_player;
+int g_port = -1, g_pad = -1;
 pthread_t g_thread;
+
+/** Whether Square went down since the last call. */
+bool SquarePressed() {
+  alignas(16) static unsigned char records[kRecords * kRecordSize];
+  static bool down = true;  // one that is held from before does not count
+  bool pressed = false;
+  const int count = g_pad >= 0 ? scePadRead(g_pad, records, kRecords) : 0;
+  for (int i = 0; i < std::min(count, kRecords); ++i) {
+    uint32_t buttons;
+    std::memcpy(&buttons, records + static_cast<size_t>(i) * kRecordSize, 4);
+    const bool now = !(buttons & kIntercepted) && (buttons & kSquare);
+    pressed |= now && !down;
+    down = now;
+  }
+  return pressed;
+}
 
 void* Play(void*) {
   alignas(64) int16_t pcm[kGrain * 2];
-  size_t at = 0;
-  for (int level = 0;;) {
-    for (size_t i = 0; i < kGrain; ++i) {
-      level = std::clamp(level + (g_stop ? -2 : 1), 0, kFull);
-      for (size_t c = 0; c < 2; ++c) pcm[i * 2 + c] = static_cast<int16_t>(int64_t{g_loop[at + c]} * level / kFull * 7 / 10);
-      at = (at + 2) % g_loop.size();
-    }
-    if (sceAudioOutOutput(g_port, pcm) < 0 || (g_stop && level == 0)) return nullptr;
+  for (bool more = true; more;) {
+    more = g_player->Fill(pcm, kGrain);
+    if (sceAudioOutOutput(g_port, pcm) < 0) break;
+    if (SquarePressed()) g_player->ToggleMute();
   }
+  return nullptr;
 }
 
 }  // namespace
 
-void PlayMusic(std::vector<int16_t> loop) {
-  if (g_port >= 0 || loop.size() < kGrain * 2) return;
-  g_loop = std::move(loop);
-  sceAudioOutInit();  // fails when it is already done
+void PlayMusic(StageLoops loops) {
+  if (g_port >= 0) return;
+  g_player = std::make_unique<LoopPlayer>(std::move(loops));
+  sceAudioOutInit();  // fails when it is already done, as do the next two
   g_port = sceAudioOutOpen(0xFF, 0, 0, kGrain, 48000, 1);
-  g_stop = false;
+  int user = -1;
+  sceUserServiceInitialize(nullptr);
+  scePadInit();
+  if (sceUserServiceGetInitialUser(&user) >= 0) g_pad = scePadOpen(user, 0, 0, nullptr);
   if (g_port >= 0 && pthread_create(&g_thread, nullptr, Play, nullptr) == 0) return;
   std::fprintf(stderr, "first start music: 0x%08X\n", static_cast<unsigned>(g_port));
   if (g_port >= 0) sceAudioOutClose(g_port);
-  g_port = -1;
+  if (g_pad >= 0) scePadClose(g_pad);
+  g_port = g_pad = -1;
+}
+
+void SetMusicLoop(size_t loop) {
+  if (g_port >= 0) g_player->SetLoop(loop);
 }
 
 void StopMusic() {
   if (g_port < 0) return;
-  g_stop = true;
+  g_player->FadeOut();
   pthread_join(g_thread, nullptr);
   sceAudioOutOutput(g_port, nullptr);  // waits for the last of it
   sceAudioOutClose(g_port);
-  g_port = -1;
-  g_loop = {};
+  if (g_pad >= 0) scePadClose(g_pad);
+  g_port = g_pad = -1;
+  g_player.reset();
 }
 
 }  // namespace e4

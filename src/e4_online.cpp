@@ -618,7 +618,9 @@ REX_HOOK_RAW(sub_823C0738) {
     u32 buttons = 0;
     for (const std::string& key : keys) {
       const double at = std::atof(key.c_str());
-      if (now >= at && now < at + 0.4) buttons |= std::strtoul(key.c_str() + key.find(':') + 1, nullptr, 16);
+      const size_t second = key.find(':', key.find(':') + 1);  // a third number is how long, 0.4 without it
+      const double length = second == key.npos ? 0.4 : std::atof(key.c_str() + second + 1);
+      if (now >= at && now < at + length) buttons |= std::strtoul(key.c_str() + key.find(':') + 1, nullptr, 16);
     }
     static u32 last = 0;
     if (buttons != last && buttons) std::fprintf(stderr, "[e4] key %X at %.1f\n", buttons, now);

@@ -1,6 +1,7 @@
 // What e4_online.cpp and e4_versus.cpp share.
 #pragma once
 #include <string>
+#include <string_view>
 #include <rex/ppc/hook.h>
 
 struct E4Account {
@@ -23,3 +24,12 @@ void E4AchievementsStart(rex::kernel::TitleRuntime& title);
 void E4AchievementsStop();
 void E4AchievementsDraw(PPCContext& ctx, u8* base);
 void E4AchievementsInput(u8* base, u32 state);
+
+// e4_preset.cpp
+void E4PresetStart(rex::kernel::TitleRuntime& title);
+void E4PresetText(PPCContext& ctx, u8* base);
+void E4PresetFrame(PPCContext& ctx, u8* base);
+
+// e4_ps5_look.cpp
+/** Changes a text in the game's read only data. The room for it is the caller's concern. */
+void E4SetText(u8* base, u32 address, std::u16string_view text);

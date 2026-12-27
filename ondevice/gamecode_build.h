@@ -7,13 +7,14 @@
 #include <vector>
 
 #include "gamecode_link.h"
+#include "stage_loop.h"
 
 namespace e4 {
 
 /** done of total files; total is 0 while the package is being read. Called from one thread at a time. */
 using GameProgress = std::function<void(size_t done, size_t total)>;
-/** Gets the music for the wait (stage_loop.h), once and early. Not called when the package has none. */
-using GameMusic = std::function<void(std::vector<int16_t> loop)>;
+/** Gets the music for the wait, once and early. Not called when the package has none. */
+using GameMusic = std::function<void(StageLoops loops)>;
 
 /** What the objects depend on: the package and this build of the app. Names the folder they are kept in. */
 std::string GameCodeId(const std::filesystem::path& package);

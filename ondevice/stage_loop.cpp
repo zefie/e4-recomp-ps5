@@ -17,7 +17,7 @@ namespace e4 {
 
 namespace {
 
-constexpr std::string_view kCue = "CallN02L01P00";
+constexpr std::string_view kCues[] = {"CallN02L01P00", "CallN02L02P00", "CallN02L03P00", "CallN02L04P00"};
 constexpr size_t kPacket = 2048, kPacketHeader = 4, kFrameSamples = 512, kDecoderDelay = 192;
 
 struct Bytes : std::vector<uint8_t> {
@@ -42,12 +42,12 @@ Bytes Read(rex::filesystem::IFileSystem& files, std::string_view path, uint64_t 
 }
 
 /** The number of the cue's wave in the wave bank, or -1. */
-int FindWave(const Bytes& bank) {
+int FindWave(const Bytes& bank, std::string_view cue) {
   if (bank.size() < 0x54 || std::memcmp(bank.data(), "KBDS", 4) != 0) return -1;
   const uint32_t count = bank.U16(0x16), sounds = bank.U32(0x28), names = bank.U32(0x44);
   for (uint32_t i = 0; i < count; ++i) {
     const size_t name = bank.U32(names + i * 6);
-    if (name + kCue.size() >= bank.size() || std::memcmp(bank.data() + name, kCue.data(), kCue.size()) != 0 || bank[name + kCue.size()] != 0) continue;
+    if (name + cue.size() >= bank.size() || std::memcmp(bank.data() + name, cue.data(), cue.size()) != 0 || bank[name + cue.size()] != 0) continue;
     return static_cast<int>(bank.U16(bank.U32(sounds + i * 15 + 1) + 9));
   }
   return -1;
@@ -117,42 +117,74 @@ std::vector<float> Decode(const Bytes& xma) {
   return samples;
 }
 
+/**
+ * The recordings are silent for some milliseconds at both ends of the phrase, which is heard as a gap. The bars are
+ * nearly the same, so the ends get the sound of the bar next to them.
+ */
+void FillEnds(std::vector<int16_t>& pcm) {
+  constexpr size_t kBar = kPhraseFrames / 4, kFade = 240, kMost = 4800;
+  const auto silent = [&](size_t i) { return std::abs(pcm[i * 2]) < 130 && std::abs(pcm[i * 2 + 1]) < 130; };
+  size_t first = 0, last = kPhraseFrames;
+  while (first < kMost && silent(first)) ++first;
+  while (last > kPhraseFrames - kMost && silent(last - 1)) --last;
+  if (first == kMost || last == kPhraseFrames - kMost) return;  // a real pause
+  const auto blend = [&](size_t i, size_t from, float own) {
+    for (size_t c = 0; c < 2; ++c) pcm[i * 2 + c] = static_cast<int16_t>(static_cast<float>(pcm[i * 2 + c]) * own + static_cast<float>(pcm[from * 2 + c]) * (1 - own));
+  };
+  for (size_t i = 0; i < first + kFade; ++i) blend(i, i + kBar, i < first ? 0 : static_cast<float>(i - first) / kFade);
+  for (size_t i = last - kFade; i < kPhraseFrames; ++i) blend(i, i - kBar, i >= last ? 0 : static_cast<float>(last - i) / kFade);
+}
+
 }  // namespace
 
-std::vector<int16_t> ReadStageLoop(rex::filesystem::IFileSystem& files) {
-  const int wave = FindWave(Read(files, "game:\\Media\\Sounds\\XenonE3BGM.xsb", 0, 64 << 10));
-  if (wave < 0) return {};
+bool ReadStageLoops(rex::filesystem::IFileSystem& files, StageLoops& loops) {
+  const Bytes cues = Read(files, "game:\\Media\\Sounds\\XenonE3BGM.xsb", 0, 64 << 10);
   const std::string_view music = "game:\\Media\\Sounds\\XenonE3MusicALL.xwb";
   const Bytes head = Read(files, music, 0, 0x5800);
-  if (head.size() < 0x34 || std::memcmp(head.data(), "DNBW", 4) != 0) return {};
-  // Of each wave: samples, format, offset, size, start and length of the loop
-  const size_t entry = head.U32(0x14) + static_cast<size_t>(wave) * 24;
-  const uint32_t format = head.U32(entry + 4), size = head.U32(entry + 12), start = head.U32(entry + 16);
-  uint32_t length = head.U32(entry + 20);
-  const uint32_t rate = format >> 5 & 0x3FFFF;
-  if ((format & 3) != 1 || (format >> 2 & 7) != 2 || rate < 8000 || rate > 96000 || size > 4u << 20 || length < rate || length > rate * 60) return {};
-  const std::vector<float> samples = Decode(Read(files, music, uint64_t{head.U32(0x2C)} + head.U32(entry + 8), size));
-  size_t begin = start + kDecoderDelay;
-  if (samples.size() / 2 < begin + length) return {};
-  // The codec's blocks leave a few silent samples at the ends, which would be heard as a gap.
-  const auto silent = [&](size_t i) { return std::abs(samples[i * 2]) < .004f && std::abs(samples[i * 2 + 1]) < .004f; };
-  for (int i = 0; i < 256 && silent(begin); ++i) ++begin, --length;
-  for (int i = 0; i < 256 && silent(begin + length - 1); ++i) --length;
+  if (head.size() < 0x34 || std::memcmp(head.data(), "DNBW", 4) != 0) return false;
+  for (size_t loop = 0; loop < loops.size(); ++loop) {
+    const int wave = FindWave(cues, kCues[loop]);
+    if (wave < 0) return false;
+    // Of each wave: samples, format, offset, size. The loop points that follow are not what the game goes by.
+    const size_t entry = head.U32(0x14) + static_cast<size_t>(wave) * 24;
+    const uint32_t format = head.U32(entry + 4), size = head.U32(entry + 12), rate = format >> 5 & 0x3FFFF;
+    if ((format & 3) != 1 || (format >> 2 & 7) != 2 || rate < 8000 || rate > 96000 || size > 4u << 20) return false;
+    const std::vector<float> samples = Decode(Read(files, music, uint64_t{head.U32(0x2C)} + head.U32(entry + 8), size));
+    const size_t count = samples.size() / 2;
+    // Nearly a phrase, or it is not one of these
+    if (count < size_t{rate} * 15 / 2 || count > size_t{rate} * 8 + kFrameSamples) return false;
 
-  const size_t frames = static_cast<size_t>(std::llround(static_cast<double>(length) * 48000 / rate));
-  std::vector<int16_t> out(frames * 2);
+    std::vector<int16_t>& out = loops[loop];
+    out.assign(kPhraseFrames * 2, 0);
+    for (size_t i = 0; i < kPhraseFrames; ++i) {
+      const double at = static_cast<double>(i) * rate / 48000 + kDecoderDelay;
+      const auto whole = static_cast<size_t>(at);
+      const float t = static_cast<float>(at - static_cast<double>(whole));
+      for (size_t channel = 0; channel < 2; ++channel) {
+        const auto s = [&](size_t offset) { return whole + offset - 1 < count ? samples[(whole + offset - 1) * 2 + channel] : 0.f; };
+        const float a = s(0), b = s(1), c = s(2), d = s(3);
+        const float value = b + .5f * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
+        out[i * 2 + channel] = static_cast<int16_t>(std::clamp(value, -1.f, 1.f) * 32767);
+      }
+    }
+    FillEnds(out);
+  }
+  return true;
+}
+
+bool LoopPlayer::Fill(int16_t* out, size_t frames) {
+  constexpr float kFadeIn = 1.f / 48000, kFadeOut = 1.f / (48000 * 5 / 2), kMute = 1.f / 4800;
   for (size_t i = 0; i < frames; ++i) {
-    const double at = static_cast<double>(i) * length / static_cast<double>(frames);
-    const auto whole = static_cast<size_t>(at);
-    const float t = static_cast<float>(at - static_cast<double>(whole));
-    for (size_t channel = 0; channel < 2; ++channel) {
-      const auto s = [&](size_t offset) { return samples[(begin + (whole + length + offset - 1) % length) * 2 + channel]; };
-      const float a = s(0), b = s(1), c = s(2), d = s(3);
-      const float value = b + .5f * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
-      out[i * 2 + channel] = static_cast<int16_t>(std::clamp(value, -1.f, 1.f) * 32767);
+    volume_ = std::clamp(volume_ + (stop_ ? -kFadeOut : kFadeIn), 0.f, 1.f);
+    sound_ = std::clamp(sound_ + (mute_ ? -kMute : kMute), 0.f, 1.f);
+    for (size_t c = 0; c < 2; ++c) out[i * 2 + c] = static_cast<int16_t>(static_cast<float>(loops_[loop_][at_ * 2 + c]) * volume_ * sound_ * .7f);
+    // The halves of a phrase are alike, so a change need not wait for its end.
+    if (++at_ == kPhraseFrames || (at_ == kPhraseFrames / 2 && loop_ != next_)) {
+      at_ = 0;
+      loop_ = next_;
     }
   }
-  return out;
+  return !stop_ || (volume_ > 0 && sound_ > 0);
 }
 
 }  // namespace e4
