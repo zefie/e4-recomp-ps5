@@ -1,0 +1,59 @@
+diff --git a/src/gpu/xenos/vulkan/texture_cache.cpp b/src/gpu/xenos/vulkan/texture_cache.cpp
+index 98d0ec9..45755bd 100644
+--- a/src/gpu/xenos/vulkan/texture_cache.cpp
++++ b/src/gpu/xenos/vulkan/texture_cache.cpp
+@@ -1589,7 +1589,15 @@ bool VulkanTextureCache::InitializeScaledResolveBuffer() {
+ 
+   u64 scale_area =
+       static_cast<u64>(GetDrawResolutionScaleX()) * static_cast<u64>(GetDrawResolutionScaleY());
+-  scaled_resolve_buffer_size_ = static_cast<u64>(SharedMemory::kBufferSize) * scale_area;
++  // Drivers limit a buffer to 4 GB (RADV to 4 bytes less), which all of guest memory exceeds from 3x3
++  // on. Cover the top of memory then, where titles allocate their physical memory first.
++  constexpr u64 kMaxScaledBufferSize = (static_cast<u64>(1) << 32) - (static_cast<u64>(1) << 24);
++  constexpr u32 kWindowAlignment = 1 << 20;
++  const u32 covered = static_cast<u32>(
++      std::min(static_cast<u64>(SharedMemory::kBufferSize),
++               kMaxScaledBufferSize / scale_area / kWindowAlignment * kWindowAlignment));
++  scaled_resolve_buffer_base_unscaled_ = SharedMemory::kBufferSize - covered;
++  scaled_resolve_buffer_size_ = static_cast<u64>(covered) * scale_area;
+ 
+   const gpu::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
+   const gpu::vulkan::VulkanDevice::Functions& dfn = vulkan_device->GetFunctions();
+@@ -1669,6 +1677,7 @@ void VulkanTextureCache::ShutdownScaledResolveBuffer() {
+   scaled_resolve_buffer_memory_.clear();
+   scaled_resolve_sparse_allocated_.clear();
+   scaled_resolve_buffer_size_ = 0;
++  scaled_resolve_buffer_base_unscaled_ = 0;
+   scaled_resolve_buffer_sparse_ = false;
+   scaled_resolve_buffer_memory_type_ = UINT32_MAX;
+   scaled_resolve_sparse_granularity_log2_ = UINT32_MAX;
+@@ -1692,6 +1701,16 @@ bool VulkanTextureCache::GetScaledResolveRange(u32 start_unscaled, u32 length_un
+       (SharedMemory::kBufferSize - start_unscaled) < length_unscaled) {
+     return false;
+   }
++  if (start_unscaled < scaled_resolve_buffer_base_unscaled_) {
++    static bool logged = false;
++    if (!logged) {
++      logged = true;
++      REXGPU_ERROR("VulkanTextureCache: {:08X} is below the scaled resolve window at {:08X}",
++                   start_unscaled, scaled_resolve_buffer_base_unscaled_);
++    }
++    return false;
++  }
++  start_unscaled -= scaled_resolve_buffer_base_unscaled_;
+ 
+   u64 scale_area =
+       static_cast<u64>(GetDrawResolutionScaleX()) * static_cast<u64>(GetDrawResolutionScaleY());
+diff --git a/src/gpu/xenos/vulkan/texture_cache.h b/src/gpu/xenos/vulkan/texture_cache.h
+index 6da1f94..24b97b2 100644
+--- a/src/gpu/xenos/vulkan/texture_cache.h
++++ b/src/gpu/xenos/vulkan/texture_cache.h
+@@ -388,6 +388,8 @@ class VulkanTextureCache final : public TextureCache {
+ 
+   VkBuffer scaled_resolve_buffer_ = VK_NULL_HANDLE;
+   u64 scaled_resolve_buffer_size_ = 0;
++  /** First guest physical address that the scaled resolve buffer covers. It ends at the end of memory. */
++  u32 scaled_resolve_buffer_base_unscaled_ = 0;
+   bool scaled_resolve_buffer_sparse_ = false;
+   u32 scaled_resolve_buffer_memory_type_ = UINT32_MAX;
+   std::vector<VkDeviceMemory> scaled_resolve_buffer_memory_;

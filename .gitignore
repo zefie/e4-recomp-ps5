@@ -1,0 +1,24 @@
+# Everything is left out unless it is listed here, so that no game data, code made from the game,
+# player keys or server files can get in by accident.
+/*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/CMakeLists.txt
+!/CMakePresets.json
+!/e4_manifest.toml
+!/rexglue-commit.txt
+!/run-linux.sh
+!/art/
+!/patches/
+!/ps5/
+!/src/
+!/tools/
+__pycache__/
+/tools/boot.sh
+*.log
+*.xex
+*.xpr
+*.raw
+*.cache
+*.sqlite*
