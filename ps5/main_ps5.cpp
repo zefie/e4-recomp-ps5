@@ -335,6 +335,10 @@ int main() {
       setenv("E4_RUMBLE", line.c_str() + 7, 1);  // percent, 0 is off
     } else if (line.starts_with("online=0")) {
       online = false;  // no leaderboards, and the profile name stays on the console
+    } else if (line.starts_with("server_name=")) {
+      setenv("E4_SERVER_TITLE", line.substr(12, line.find_last_not_of("\r ") - 11).c_str(), 1);
+    } else if (line.starts_with("server=https://")) {  // another server than the one the app was built for
+      setenv("E4_SERVER", line.substr(7, line.find_last_not_of("\r ") - 6).c_str(), 1);
     }
   }
   if (online) {

@@ -20,7 +20,7 @@ minutes, once.
 | S4 with your own music | works |
 | Online leaderboards | work, on a server of your own |
 | Versus, player match | hosting and joining work, through the server's relay |
-| Versus, ranked match | not tried yet, and results do not reach the leaderboards |
+| Versus, ranked match | not offered: its results would be too easy to make up |
 | Invites, voice chat, trophies | not there |
 
 It also changes what the player sees: PlayStation button pictures, a start screen, port credits, and no Xbox screens.
@@ -32,6 +32,9 @@ It also changes what the player sees: PlayStation button pictures, a start scree
 - `scale=1`, `2` or `3`: draws in 720p, 1440p or 4K (the default)
 - `rumble=0` to `100`: vibration strength in percent, 35 without it
 - `online=0`: no leaderboards or versus, and nothing is sent
+- `server=https://games.example.org/e4/api.php`: another server than the one the app was built for. Each server gets its
+  own player and key.
+- `server_name=My Server`: what the game calls it
 
 ## Your own music in S4
 

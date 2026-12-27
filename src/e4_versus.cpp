@@ -771,3 +771,16 @@ REX_HOOK_RAW(sub_823BC9E8) {
   REXLOG_INFO("leaving for the home screen");
   e4::ExitToHome();
 }
+
+// The versus menu. Its second screen asks for a player or a ranked match. Results of ranked ones could be made up
+// between two friends, so only player matches are offered: the choice stays on the first.
+REX_EXTERN(__imp__sub_822C7DD8);
+REX_HOOK_RAW(sub_822C7DD8) {
+  constexpr u32 kMenu = 0x8840C688, kCursor = kMenu + 20, kScreen = kMenu + 28, kRanked = kMenu + 64, kPads = 0x881792F0;
+  if (REX_LOAD_U32(kScreen) == 2) {
+    REX_STORE_U32(kCursor, 0);
+    REX_STORE_U32(kRanked, 0);
+    for (const u32 direction : {5u, 13u, 117u, 125u}) REX_STORE_U8(kPads + direction, 0);
+  }
+  __imp__sub_822C7DD8(ctx, base);
+}

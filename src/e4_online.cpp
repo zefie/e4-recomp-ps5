@@ -152,7 +152,15 @@ class Online {
     mkdir(folder_.c_str(), 0777);
     profile_ = e4::ProfileName();
     file_ = e4::ProfileId();
-    if (const char* server = std::getenv("E4_SERVER"); server && *server) server_ = server;
+    if (const char* server = std::getenv("E4_SERVER"); server && *server && server_ != server) {
+      // Another server gets a key of its own. It could play as this player on the first one if it saw that key.
+      server_ = server;
+      u32 hash = 2166136261u;
+      for (const char c : server_) hash = (hash ^ static_cast<u8>(c)) * 16777619u;
+      char text[10];
+      std::snprintf(text, sizeof(text), "_%08x", hash);
+      file_ += text;
+    }
     if (server_.empty()) return;  // built without a server
     LoadPlayer();
     LoadScores();

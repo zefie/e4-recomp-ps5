@@ -1,0 +1,47 @@
+Every Extend Extra Extreme for PS5, version 1.0
+===============================================
+
+A port for jailbroken PS5 consoles. It contains nothing of the game:
+you need your own copy, as the Xbox 360 package file.
+
+INSTALL
+1. Copy the folder PPSA58410 to /data/homebrew/ on the console, or to a
+   folder named homebrew on a USB drive. It should then show on the home
+   screen, with a loader that adds homebrew apps, like ShadowMount+.
+2. Put your package file next to eboot.bin. It has a long name of letters
+   and digits, and no ending. You can also start the app first: it waits
+   for the file.
+3. Start it. The first start makes the game's code from your package, which
+   takes about three minutes. Square turns the music off.
+
+UPDATE
+Copy the new files over the old ones. Do not delete the folder: your saves
+are in "userdata" and your songs in "music". The next start makes the
+game's code again.
+
+YOUR OWN MUSIC
+Put MP3, FLAC or WAV files into the folder "music" next to eboot.bin, then
+choose S4, "Play Wiz Ur Muzik". If a song is off the beat, put its tempo
+in the file name, like "My Song 128bpm.mp3".
+
+SETTINGS
+Make a text file userdata/args.txt, with one setting on each line:
+  scale=2      draws in 1440p instead of 4K, scale=1 in 720p
+  rumble=20    vibration in percent, 0 is off, 35 without this line
+  online=0     no leaderboards or versus, and nothing is sent
+  server=https://...   another server for leaderboards and versus
+  server_name=...      and what the game calls it
+
+ONLINE
+Leaderboards and versus use a server of this project, not PSN. The app
+sends your PS5 profile name, your scores, and which versus games you host
+or join. The name is public on the leaderboards. Your player key is the
+small .txt file in userdata/online: keep a copy, and give it to nobody.
+
+IF SOMETHING GOES WRONG
+userdata/first-start.txt tells how the first start went, and userdata/logs
+has a log of every start. Only one release of the game has been tried.
+
+Source code and license (GPL-3.0-or-later):
+https://github.com/zefie/e4-recomp-ps5
+Licenses of the parts it is made of: folder "notices".

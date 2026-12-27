@@ -71,6 +71,9 @@ E4_SERVER_URL="https://your.server/e4/api.php"
 E4_SERVER_NAME="My Server"
 ```
 
+Players who already have an app can switch to your server without a new build, with two lines in `userdata/args.txt`:
+`server=https://your.server/e4/api.php` and `server_name=My Server`.
+
 The name is shown where the game used to say Xbox LIVE. At its start the game says whether the leaderboards are on. If
 versus says that the server does not answer, the UDP port is most likely closed.
 

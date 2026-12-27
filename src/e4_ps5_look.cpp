@@ -27,7 +27,17 @@ extern "C" const unsigned char e4_art[], e4_art_end[];
 
 namespace {
 
-constexpr std::u16string_view kServerName = u"" E4_SERVER_NAME;
+/** What the server is called: as built, or as told together with another server. */
+std::u16string ServerName() {
+  const char* const server = std::getenv("E4_SERVER");
+  const char* const name = std::getenv("E4_SERVER_TITLE");
+  std::u16string out;
+  for (const char* c = name ? name : ""; *c && out.size() < 40; ++c) {
+    if (*c >= 32 && *c < 127) out += static_cast<char16_t>(*c);
+  }
+  if (!out.empty()) return out;
+  return server && *server ? u"the online service" : u"" E4_SERVER_NAME;
+}
 
 u32 Load32(const u8* p) { return u32(p[0]) << 24 | u32(p[1]) << 16 | u32(p[2]) << 8 | p[3]; }
 void Store32(u8* p, u32 v) {
@@ -109,7 +119,7 @@ void PatchTexts(u8* base) {
     }
     // The server that stands in for it. The Arcade texts are changed below.
     if (text.find(u"Arcade") == std::u16string::npos && text.find(u"\u30A2\u30FC\u30B1") == std::u16string::npos) {
-      const std::u16string named = Replace(Replace(changed_text, u"the Xbox LIVE", kServerName), u"Xbox LIVE", kServerName);
+      const std::u16string named = Replace(Replace(changed_text, u"the Xbox LIVE", ServerName()), u"Xbox LIVE", ServerName());
       if (named.size() <= room) changed_text = named;
     }
     if (changed_text != text) {
@@ -378,6 +388,11 @@ void E4LookStart(u8* base) {
   PatchButtonWords(base);
   PatchMusicHelp(base);
   PatchQuotedButtons(base);
+  // Ranked matches are not offered (e4_versus.cpp). Seven languages, each with five texts of which these are two.
+  for (u32 language = 0; language < 7; ++language) {
+    E4SetText(base, 0x8217FC70 + language * 0x500, u" ");
+    E4SetText(base, 0x8217FE70 + language * 0x500, u" ");
+  }
   MoveCredits(base);
 }
 
@@ -403,7 +418,7 @@ REX_HOOK_RAW(sub_823B5A20) {
     u8* const p = base + ctx.r7.u32;
     std::u16string text;
     while (text.size() < 63 && Char(p + text.size() * 2)) text += Char(p + text.size() * 2);
-    const std::u16string named = Replace(text, u"Xbox LIVE", kServerName);
+    const std::u16string named = Replace(text, u"Xbox LIVE", ServerName());
     if (named != text && named.size() < 64) {
       for (size_t i = 0; i <= named.size(); ++i) {
         const char16_t c = i < named.size() ? named[i] : u'\0';
