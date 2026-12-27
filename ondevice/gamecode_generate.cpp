@@ -1,9 +1,12 @@
 #include "gamecode_build.h"
+#include "stage_loop.h"
 
 #include <algorithm>
 #include <fstream>
 #include <map>
 #include <sstream>
+
+#include <rex/kernel/title_runtime.h>
 
 #include "codegen/manifest.h"
 #include "codegen/project_recompiler.h"
@@ -46,7 +49,7 @@ std::string Expand(const std::string& text, const std::map<std::string, std::str
 }  // namespace
 
 static std::string Generate(const std::filesystem::path& package, const std::filesystem::path& work, unsigned threads,
-                         std::vector<GameSource>& sources) {
+                         std::vector<GameSource>& sources, const GameMusic& music) {
   std::error_code error;
   std::filesystem::remove_all(work, error);
   std::filesystem::create_directories(work, error);
@@ -63,6 +66,15 @@ static std::string Generate(const std::filesystem::path& package, const std::fil
   }
   {
     rex::codegen::ToolApp tools("e4-build", work / "tool");
+    if (music) {
+      // Only for the wait, so nothing here may stop the conversion
+      try {
+        if (auto title = tools.Open(package)) {
+          if (std::vector<int16_t> loop = ReadStageLoop(title->GetRuntime().GetFileSystem()); !loop.empty()) music(std::move(loop));
+        }
+      } catch (const std::exception&) {
+      }
+    }
     auto manifest = rex::codegen::ManifestConfig::Load(work / "e4_manifest.toml");
     if (!manifest) return "the manifest cannot be read";
     rex::codegen::ProjectRecompiler recompiler(std::move(*manifest));
@@ -91,9 +103,9 @@ static std::string Generate(const std::filesystem::path& package, const std::fil
 }
 
 std::string GenerateGame(const std::filesystem::path& package, const std::filesystem::path& work, unsigned threads,
-                         std::vector<GameSource>& sources) {
+                         std::vector<GameSource>& sources, const GameMusic& music) {
   try {
-    return Generate(package, work, threads, sources);
+    return Generate(package, work, threads, sources, music);
   } catch (const std::exception& e) {
     return std::string("converting: ") + e.what();
   }

@@ -763,7 +763,6 @@ REX_HOOK_RAW(sub_825CA5A8) {
 
 // ---- Xbox screens that do not exist here. The game would wait for ever for them to close.
 REX_HOOK_RAW(sub_823C0638) { ctx.r3.u64 = kFailedToStart; }  // gamer card
-REX_HOOK_RAW(sub_823C0640) { ctx.r3.u64 = kFailedToStart; }  // achievements
 REX_HOOK_RAW(sub_823C0648) { ctx.r3.u64 = kFailedToStart; }  // player review
 REX_HOOK_RAW(sub_823C0650) { ctx.r3.u64 = kFailedToStart; }  // marketplace
 

@@ -31,8 +31,11 @@ It also changes what the player sees: PlayStation button pictures, a start scree
 - `rumble=0` to `100`: vibration strength in percent, 35 without it
 - `online=0`: no leaderboards or versus, and nothing is sent
 
-**Online play sends your PS5 profile name, your scores, and which versus games you host or join** to the server set in
-`src/e4_online.cpp`. The name is public on the leaderboards.
+**Online play sends your PS5 profile name, your scores, and which versus games you host or join** to the server the app
+was built for. The name is public on the leaderboards.
+
+The address of that server is not in this repository. To build with online play, copy `.env.example` to `.env` and
+fill it in. Without it the app has no leaderboards and no versus.
 
 ## Building
 

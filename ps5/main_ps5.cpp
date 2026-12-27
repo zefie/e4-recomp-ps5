@@ -24,12 +24,14 @@
 #include <algorithm>
 #include <ps5platform/exec.h>
 #include "gamecode_build.h"
+#include "progress_music.h"
 #include "progress_screen.h"
 extern "C" void __register_frame(void*);
 #endif
 
 #include <rex/app/title_app.h>
 
+#include "e4_online.h"
 #include "generated/default/e4_init.h"
 
 extern "C" int sceSystemServiceLoadExec(const char* path, const char* const* argv);
@@ -110,6 +112,16 @@ __attribute__((format(printf, 1, 2))) void Notify(const char* format, ...) {
 class E4App : public rex::app::TitleApp {
  public:
   E4App() : TitleApp("e4", GetRecompiledModule()) {}
+
+ protected:
+  rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {
+    E4AchievementsStart(title);
+    return TitleApp::OnTitleLaunch(title);
+  }
+  void OnTitleUnload(rex::kernel::TitleRuntime& title) override {
+    E4AchievementsStop();
+    TitleApp::OnTitleUnload(title);
+  }
 };
 
 #ifdef E4_ON_CONSOLE
@@ -219,8 +231,9 @@ std::string PrepareGameCode(const std::string& package, const std::string& user,
         told = quarter;
         Notify("Making the game's code: %zu%%", quarter * 25);
       }
-    });
-    if (why.empty()) usleep(700'000);  // to see the full bar
+    }, [](std::vector<int16_t> loop) { e4::PlayMusic(std::move(loop)); });
+    if (why.empty()) usleep(400'000);  // to see the full bar
+    e4::StopMusic();
     e4::CloseProgress();
     if (!why.empty()) return why;
     if (!e4::LoadGameCode(folder, id, objects)) return "the finished code cannot be read back";

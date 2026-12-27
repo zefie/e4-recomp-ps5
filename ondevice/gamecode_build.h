@@ -1,5 +1,6 @@
 // Makes the game's code on the console from the player's own package: ReXGlue turns it into C++, Clang compiles that.
 #pragma once
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -11,6 +12,8 @@ namespace e4 {
 
 /** done of total files; total is 0 while the package is being read. Called from one thread at a time. */
 using GameProgress = std::function<void(size_t done, size_t total)>;
+/** Gets the music for the wait (stage_loop.h), once and early. Not called when the package has none. */
+using GameMusic = std::function<void(std::vector<int16_t> loop)>;
 
 /** What the objects depend on: the package and this build of the app. Names the folder they are kept in. */
 std::string GameCodeId(const std::filesystem::path& package);
@@ -23,7 +26,7 @@ bool LoadGameCode(const std::filesystem::path& folder, const std::string& id, st
  * Returns what went wrong, or nothing.
  */
 std::string BuildGameCode(const std::filesystem::path& package, const std::filesystem::path& folder,
-                          const std::string& id, unsigned threads, const GameProgress& progress);
+                          const std::string& id, unsigned threads, const GameProgress& progress, const GameMusic& music = {});
 
 struct GameSource {
   std::string name;
@@ -31,7 +34,7 @@ struct GameSource {
 };
 /** gamecode_generate.cpp: runs ReXGlue. The sources are whole files that need only the prelude. */
 std::string GenerateGame(const std::filesystem::path& package, const std::filesystem::path& work, unsigned threads,
-                         std::vector<GameSource>& sources);
+                         std::vector<GameSource>& sources, const GameMusic& music);
 /** gamecode_compile.cpp: runs Clang on one source. Several threads may call it. */
 std::string CompileGame(const GameSource& source, std::vector<char>& object);
 

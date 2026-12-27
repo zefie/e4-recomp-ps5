@@ -81,7 +81,7 @@ bool LoadGameCode(const std::filesystem::path& folder, const std::string& id, st
 }
 
 std::string BuildGameCode(const std::filesystem::path& package, const std::filesystem::path& folder, const std::string& id,
-                          unsigned threads, const GameProgress& progress) {
+                          unsigned threads, const GameProgress& progress, const GameMusic& music) {
   std::error_code error;
   // Code of an earlier version of the app or another package is of no use any more.
   for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
@@ -92,7 +92,7 @@ std::string BuildGameCode(const std::filesystem::path& package, const std::files
   if (error) return "cannot create " + (folder / id).string();
   progress(0, 0);
   std::vector<GameSource> sources;
-  if (std::string why = GenerateGame(package, folder / id / "work", threads, sources); !why.empty()) return why;
+  if (std::string why = GenerateGame(package, folder / id / "work", threads, sources, music); !why.empty()) return why;
 
   struct Work {
     std::vector<GameSource>* sources;

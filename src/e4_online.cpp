@@ -25,6 +25,10 @@
 
 #include "e4_online.h"
 #include "e4_online_host.h"
+
+#ifndef E4_SERVER_URL
+#define E4_SERVER_URL ""  // from .env, see .env.example
+#endif
 #include "generated/default/e4_funcs.h"
 
 namespace {
@@ -149,6 +153,7 @@ class Online {
     profile_ = e4::ProfileName();
     file_ = e4::ProfileId();
     if (const char* server = std::getenv("E4_SERVER"); server && *server) server_ = server;
+    if (server_.empty()) return;  // built without a server
     LoadPlayer();
     LoadScores();
     {
@@ -439,7 +444,7 @@ class Online {
   std::atomic<bool> signed_in_{false};
   bool started_ = false, enabled_ = false;
   u8* base_ = nullptr;
-  std::string folder_, server_ = "", key_, name_;
+  std::string folder_, server_ = E4_SERVER_URL, key_, name_;
   std::string profile_, registered_as_, file_;  // file_: the profile's id, which names its files
   u64 player_ = 0;
   std::deque<Score> scores_;
@@ -623,7 +628,6 @@ REX_HOOK_RAW(sub_823C0738) {
     Store<u16>(base + state + 4, static_cast<u16>(buttons));
     ctx.r3.u64 = 0;
   }
-#else
-  (void)user;
 #endif
+  if (user == 0) E4AchievementsInput(base, state);
 }

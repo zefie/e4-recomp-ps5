@@ -14,3 +14,12 @@ void E4OnlineFrame(u8* base);
 void E4Finish(u8* base, u32 overlapped, u32 error, u32 length);
 void E4VersusFrame(PPCContext& ctx, u8* base);
 bool E4VersusCancel(u32 overlapped);
+
+// e4_achievements.cpp
+namespace rex::kernel {
+class TitleRuntime;
+}
+void E4AchievementsStart(rex::kernel::TitleRuntime& title);
+void E4AchievementsStop();
+void E4AchievementsDraw(PPCContext& ctx, u8* base);
+void E4AchievementsInput(u8* base, u32 state);

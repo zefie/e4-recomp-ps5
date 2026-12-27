@@ -16,7 +16,7 @@ endif ()
 rexglue_project(e4 OUTPUT_DIR generated/default)
 
 # Host sources. src/main.cpp stays on the executable.
-set(E4_HOST_SOURCES src/e4_hooks.cpp src/e4_online.cpp src/e4_online_linux.cpp src/e4_ps5_look.cpp src/e4_relay.cpp src/e4_versus.cpp)
+set(E4_HOST_SOURCES src/e4_hooks.cpp src/e4_online.cpp src/e4_online_linux.cpp src/e4_ps5_look.cpp src/e4_relay.cpp src/e4_versus.cpp src/e4_achievements.cpp)
 set_source_files_properties(src/e4_ps5_look.cpp PROPERTIES COMPILE_DEFINITIONS "E4_ART=\"${CMAKE_CURRENT_SOURCE_DIR}/src/e4_art.bin\"" OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/e4_art.bin)
 
 # OBJECT and never STATIC, an archive drops the REX_EXPORT symbols.
@@ -31,3 +31,11 @@ endif ()
 
 rexglue_setup_target(e4)
 target_link_libraries(e4 PRIVATE e4_common)
+
+# The online server, which is not in the repository (.env.example)
+if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/.env)
+  file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/.env E4_ENV REGEX "^E4_SERVER_(URL|NAME)=\"[^\"]+\"$")
+  foreach(line IN LISTS E4_ENV)
+    set_property(SOURCE src/e4_online.cpp src/e4_ps5_look.cpp APPEND PROPERTY COMPILE_DEFINITIONS "${line}")
+  endforeach()
+endif()

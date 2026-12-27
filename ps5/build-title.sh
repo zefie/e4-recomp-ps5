@@ -5,6 +5,9 @@
 # Uses the tools and link recipe of ../super-odyssey-ps5 (GPL-3.0-or-later) and writes nothing there.
 set -euo pipefail
 [ ! -f "$(dirname "$0")/../private.env" ] || source "$(dirname "$0")/../private.env"
+# The online server, which is not in the repository (.env.example)
+[ ! -f "$(dirname "$0")/../.env" ] || source "$(dirname "$0")/../.env"
+server=(); [ -z "${E4_SERVER_URL:-}" ] || server+=("-DE4_SERVER_URL=\"$E4_SERVER_URL\""); [ -z "${E4_SERVER_NAME:-}" ] || server+=("-DE4_SERVER_NAME=\"$E4_SERVER_NAME\"")
 public=; [ "${1:-}" != --public ] || public=1
 P=$(cd "$(dirname "$0")/.." && pwd); O=$(cd "$P/../super-odyssey-ps5" && pwd); G=$P/rexglue-sdk
 sdk=$(readlink -f "${PS5_PAYLOAD_SDK:-$O/.deps/ps5/sdk-with-platform}"); export PS5_PAYLOAD_SDK=$sdk
@@ -15,12 +18,13 @@ tool=$build/ps5-native-tool
 [ -x $tool ] || clang++-18 -std=c++20 -O2 $native/{native_app_builder,self_container,elf_object,sce_module_writer}.cpp -lz -o $tool
 cxx="clang++-22 --target=x86_64-sie-ps5 -fvisibility-nodllstorageclass=default -isysroot $sdk -fno-stack-protector -fno-plt -femulated-tls -DREX_TARGET_PS5=1 -march=znver2 -nostdinc++ -isystem $sdk/target/include/c++/v1 -isystem $sdk/target/include -fexperimental-library -fexceptions -frtti -include $P/ps5/compat/ps5_cxx_compat.h -std=gnu++23 -fPIC -fno-strict-aliasing -ffp-model=strict -fno-char8_t -DNDEBUG -O2 -g1 -fvisibility=hidden -DREX_PHYSICAL_OFFSET_IN_CODE=1 -DIMGUI_USER_CONFIG=\"rex/ui/imgui_config.h\" -I$P/build/gen -I$P/build/gen/generated/default -I$G/include -I$P/build/ps5-rex/include -I$G/thirdparty/imgui -I$G/thirdparty/simde -I$G/thirdparty/simde/simde"
 [ ! $public ] || E4_FLAGS="-DE4_ON_CONSOLE -I$P/ondevice"
-$cxx ${E4_FLAGS-} -c $P/ps5/main_ps5.cpp -o $build/obj/main_ps5.o &
+$cxx -I$P/src ${E4_FLAGS-} -c $P/ps5/main_ps5.cpp -o $build/obj/main_ps5.o &
 $cxx -c $P/src/e4_hooks.cpp -o $build/obj/e4_hooks.o &
-$cxx -c $P/src/e4_online.cpp -o $build/obj/e4_online.o &
+$cxx "${server[@]}" -c $P/src/e4_online.cpp -o $build/obj/e4_online.o &
 $cxx -c $P/src/e4_relay.cpp -o $build/obj/e4_relay.o &
 $cxx -c $P/src/e4_versus.cpp -o $build/obj/e4_versus.o &
-$cxx -DE4_ART=\"$P/src/e4_art.bin\" -c $P/src/e4_ps5_look.cpp -o $build/obj/e4_ps5_look.o &
+$cxx -c $P/src/e4_achievements.cpp -o $build/obj/e4_achievements.o &
+$cxx "${server[@]}" -DE4_ART=\"$P/src/e4_art.bin\" -c $P/src/e4_ps5_look.cpp -o $build/obj/e4_ps5_look.o &
 $cxx -c $P/src/e4_online_ps5.cpp -o $build/obj/e4_online_ps5.o &
 # mbedTLS (Apache-2.0) from thirdparty: built once, for the leaderboards' HTTPS
 M=$P/thirdparty/mbedtls-3.6.7; tls="-I$M/include -I$P/src -DMBEDTLS_USER_CONFIG_FILE=\"e4_mbedtls_config.h\""
@@ -37,6 +41,8 @@ if [ $public ]; then
   [ -f $llvm/target/lib/libclangCodeGen.a ] || { echo "build LLVM first: $O/ps5/tools/build-llvm-ps5.sh"; exit 1; }
   $cxx -I$P/ondevice -c $P/ondevice/gamecode_link.cpp -o $build/obj/gamecode_link.o &
   $cxx -c $P/ps5/progress_screen.cpp -o $build/obj/progress_screen.o &
+  $cxx -c $P/ps5/progress_music.cpp -o $build/obj/progress_music.o &
+  $cxx -I$P/ondevice -I$G/thirdparty/FFmpeg -c $P/ondevice/stage_loop.cpp -o $build/obj/gamecode_stage_loop.o &
   $cxx -DE4_PROGRESS_TEXT=\"$P/ps5/progress_text.bin\" -c $P/ps5/progress_draw.cpp -o $build/obj/progress_draw.o &
   $cxx -I$P/ondevice -c $P/ondevice/gamecode_build.cpp -o $build/obj/gamecode_build.o &
   $cxx -I$P/ondevice -I$G/src -I$G/src/codegen -I$G/thirdparty/tomlplusplus/include -I$G/thirdparty/inja/single_include \
@@ -58,7 +64,7 @@ mods=; for m in rexapu rexapu-ps5 rexhid rexhid-ps5 rexui rexui-ps5 rexkernel re
 game=$P/build/ps5-game/libe4game.a
 if [ $public ]; then
   python3 $P/ondevice/make-bridge.py llvm-nm-22 $P/ondevice/needs-ps5.txt $build/bridge.S \
-    $build/obj/{main_ps5,e4_hooks,e4_online,e4_relay,e4_versus,e4_online_ps5,e4_ps5_look}.o
+    $build/obj/{main_ps5,e4_hooks,e4_online,e4_relay,e4_versus,e4_achievements,e4_online_ps5,e4_ps5_look}.o
   clang-18 --target=x86_64-sie-ps5 -c $build/bridge.S -o $build/obj/bridge.o
   game="$build/obj/bridge.o $(ls $build/obj/{gamecode_,progress_}*.o) $build/obj/embedded.o $build/obj/s8_compat.o $L/librexcodegen.a $llvm/target/lib/*.a"
   link_flags+=(--undefined=__register_frame)
@@ -66,7 +72,7 @@ fi
 rest=$(ls $L/*.a | grep -vE "rexcodegen|xenos-null|$(echo $mods | xargs -n1 basename | paste -sd'|')"; find $P/build/ps5-rex -name '*.a' -not -path "$L/*")
 $sdk/bin/prospero-lld -T $native/ps5-pie-unwind.ld -L $native --eh-frame-hdr --error-limit=${ERRS:-0} --Map=$build/title.map \
   --version-script $native/app-symbols.map --exclude-libs=ALL "${link_flags[@]}" -e _start -o $build/llvm-pie.elf \
-  $build/obj/{app_crt,app_cpp_runtime,main_ps5,e4_hooks,e4_online,e4_relay,e4_versus,e4_online_ps5,e4_https,e4_ps5_look}.o --gc-sections --whole-archive $mods --no-whole-archive \
+  $build/obj/{app_crt,app_cpp_runtime,main_ps5,e4_hooks,e4_online,e4_relay,e4_versus,e4_achievements,e4_online_ps5,e4_https,e4_ps5_look}.o --gc-sections --whole-archive $mods --no-whole-archive \
   --start-group $game $build/libmbedtls.a $rest --end-group "${link_inputs[@]}" $agc --as-needed "${link_stubs[@]}"
 if [ $public ]; then
   names=$(llvm-nm-22 --defined-only $build/llvm-pie.elf | grep -cE ' [tTwWdDrR] _?_?(imp__)?sub_[0-9A-F]{8}$' || true)
