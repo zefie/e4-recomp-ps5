@@ -43,7 +43,8 @@ struct Track {
   double bpm = 120, first_beat = 0;
   std::shared_ptr<const E4Sound> sound;
   std::span<const i16> Pcm() const { return sound ? std::span<const i16>(sound->pcm) : std::span<const i16>(); }
-  double Seconds() const { return static_cast<double>(Pcm().size() / 2) / 44100; }
+  bool Known() const { return !sound || sound->known.load(std::memory_order_acquire); }
+  double Seconds() const { return sound && Known() ? sound->song.seconds : static_cast<double>(Pcm().size() / 2) / 44100; }
   u32 Bars() const { return static_cast<u32>(std::max(0., Seconds() - first_beat) * bpm / 60 / kBeatsPerBar); }
 };
 Track g_track;  // the one that plays, or is next
@@ -67,6 +68,7 @@ size_t g_song = 0;
 bool Ours() { return g_user || g_song >= kGamePresets; }
 std::chrono::steady_clock::time_point g_chosen;  // when
 bool g_loading = false;         // the chosen one has not started yet
+bool g_learning = false;        // it plays, but its tempo is not known yet
 int g_texts = 0;                // drawn so far in this pass of the list
 
 void StoreF64(u8* base, u32 address, double value) {
@@ -167,7 +169,12 @@ void E4PresetStart(rex::kernel::TitleRuntime& title) {
                   song("lunar-steps-remix.flac", u"Lunar Steps (Remix)", 82.52, 160, 0, .5), song("eternal-remix.mp3", u"Eternal (Remix)", 203.28, 152, .01, .37)});
   auto opened = title.GetFileSystem().Open("game:\\Media\\Sounds\\XenonE3MusicALL.xwb", {.disposition = rex::filesystem::Disposition::kOpen, .access = rex::filesystem::Access::kReadAccess});
   if (!opened || !opened->file) return;
-  std::thread([file = std::move(opened->file)] { g_marked = MarkRecording(*file); }).detach();
+  std::thread([file = std::move(opened->file)] {
+    g_marked = MarkRecording(*file);
+    // The tempo of new songs takes a while to find, so that begins long before the player gets to S4.
+    E4SongsScan();
+    E4SongsBusy(true);
+  }).detach();
 }
 
 // Plays a cue.
@@ -241,12 +248,8 @@ REX_HOOK_RAW(sub_8228A5B8) {
   g_restart = false;
 }
 
-// Sets the beat clock for a cue.
-REX_EXTERN(__imp__sub_8228E688);
-REX_HOOK_RAW(sub_8228E688) {
-  const u32 cue = ctx.r3.u32;
-  __imp__sub_8228E688(ctx, base);
-  if (!g_ours || cue != kCue + 1) return;
+/** Gives the beat clock the tempo of our track. Its time runs on. */
+void SetClock(u8* base) {
   const double kBeat = 60 / g_track.bpm;
   StoreF64(base, kClock + 32, kBeat * kBeatsPerBar);
   StoreF64(base, kClock + 40, kBeat);
@@ -255,6 +258,15 @@ REX_HOOK_RAW(sub_8228E688) {
   REX_STORE_U32(kClock + 64, kBeatsPerBar);
   StoreF64(base, kClock + 72, g_track.bpm);
   StoreF64(base, kClock + 80, g_track.first_beat);
+}
+
+// Sets the beat clock for a cue.
+REX_EXTERN(__imp__sub_8228E688);
+REX_HOOK_RAW(sub_8228E688) {
+  const u32 cue = ctx.r3.u32;
+  __imp__sub_8228E688(ctx, base);
+  if (!g_ours || cue != kCue + 1) return;
+  SetClock(base);
 }
 
 // Starts the music of a game.
@@ -277,12 +289,20 @@ std::u16string Shorter(const std::u16string& text) {
 void ChooseSong(size_t song) {
   g_song = song;
   g_loading = Ours();
+  g_learning = false;
   g_chosen = std::chrono::steady_clock::now();
   if (g_loading) E4SongLoad(g_songs[song].file);
 }
 
 /** Starts the chosen song when its sound is there. */
 void StartSong(PPCContext& ctx, u8* base) {
+  if (g_learning && g_track.Known()) {
+    g_learning = false;
+    g_track.bpm = g_track.sound->song.bpm;
+    g_track.first_beat = g_track.sound->song.first_beat;
+    if (g_ours) SetClock(base);
+    REXLOG_INFO("song {} is known after {:.2f} s", g_song + 1, std::chrono::duration<double>(std::chrono::steady_clock::now() - g_chosen).count());
+  }
   if (g_songs.empty() || !g_loading) return;
   std::shared_ptr<E4Sound> sound = E4SongTake();
   if (!sound || sound->song.file != g_songs[g_song].file) return;
@@ -297,8 +317,10 @@ void StartSong(PPCContext& ctx, u8* base) {
     g_track.kind = std::u16string(u"E4 Preset Track ") + digit;
     g_track.number = std::u16string(u"Preset No.") + digit;
   }
-  g_track.bpm = sound->song.bpm;
-  g_track.first_beat = sound->song.first_beat;
+  const bool known = sound->known.load(std::memory_order_acquire);
+  g_learning = !known;
+  g_track.bpm = known ? sound->song.bpm : 120;
+  g_track.first_beat = known ? sound->song.first_beat : 0;
   g_track.sound = std::move(sound);
   PlayCue(ctx, base, kCue, true);
 }
@@ -306,8 +328,8 @@ void StartSong(PPCContext& ctx, u8* base) {
 void LeaveSongs() {
   g_user = false;
   g_song = 0;
-  g_loading = false;
-  E4SongsBusy(false);
+  g_loading = g_learning = false;
+  E4SongsBusy(true);
 }
 
 // The input of S4's menu and preset list. The list goes from one to the other of two, with either direction.
@@ -386,7 +408,7 @@ REX_HOOK_RAW(sub_82268610) {
   }
 
   if (state == kList && g_marked && !g_songs.empty()) {
-    if (g_loading) no_accept();
+    if (g_loading || g_learning) no_accept();
     g_menu = true;
     __imp__sub_82268610(ctx, base);
     g_menu = false;

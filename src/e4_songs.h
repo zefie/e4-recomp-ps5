@@ -1,5 +1,6 @@
 // The player's own songs for S4: the files in the music folder.
 #pragma once
+#include <atomic>
 #include <memory>
 #include <string>
 #include <vector>
@@ -17,13 +18,17 @@ struct E4Song {
 struct E4Sound {
   E4Song song;
   std::vector<i16> pcm;  // stereo, 44100 Hz. Its end may still be silent while the worker fills it
+  std::atomic<bool> known{true};  // before that only the names in song are right
 };
 
 /** Songs that come with the app, with everything about them known. Their files are relative to the music folder. */
 void E4SongsPresets(std::vector<E4Song> songs);
 /** Those whose file is there. */
 std::vector<E4Song> E4Presets();
-/** Looks into the folder again. Its worker then finds the tempo of new songs while E4SongsBusy is on. */
+/**
+ * Looks into the folder again. Its worker then finds the tempo of new songs while E4SongsBusy is on,
+ * which it is except in an S4 game.
+ */
 void E4SongsScan();
 void E4SongsBusy(bool on);
 std::vector<E4Song> E4Songs();

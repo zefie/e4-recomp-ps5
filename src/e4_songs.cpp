@@ -336,15 +336,33 @@ void Stream(const std::string& path, E4Song song, double gain) {
   if (have > 0) tell();
 }
 
-/** Decodes a whole song and finds its length, tempo and volume. False when another song is wanted first. */
-bool Learn(const std::string& path, const std::string& file, Known& known) {
+/**
+ * Decodes a whole song and finds its length, tempo and volume. False when another song is wanted first.
+ * @param sound plays meanwhile, with a volume that suits most music. May be null.
+ */
+bool Learn(const std::string& path, const std::string& file, Known& known, const std::shared_ptr<E4Sound>& sound) {
+  constexpr double kUsualGain = .7;
   std::vector<i16> pcm;
+  size_t have = 0;
+  bool told = !sound;
   Decode(path, [&](std::span<const i16> part) {
     pcm.insert(pcm.end(), part.begin(), part.end());
+    for (size_t i = 0; sound && i < part.size() && have < kLongestSamples; ++i, ++have) sound->pcm[have] = static_cast<i16>(part[i] * kUsualGain);
+    if (!told && have >= size_t{kRate} * 2 * 2) {
+      told = true;
+      std::lock_guard lock(g_mutex);
+      if (g_wanted.empty()) g_done = sound;
+    }
     return pcm.size() < kLongestSamples && !g_newer;
   });
   if (g_newer) return false;
-  if (pcm.size() > kLongestSamples) pcm.resize(kLongestSamples);
+  if (pcm.size() >= kLongestSamples) {
+    pcm.resize(kLongestSamples);
+    for (size_t i = 0; sound && i < kFadeSamples; ++i) {
+      i16& value = sound->pcm[kLongestSamples - 1 - i];
+      value = static_cast<i16>(static_cast<double>(value) * static_cast<double>(i) / static_cast<double>(kFadeSamples));
+    }
+  }
   known.seconds = static_cast<double>(pcm.size() / 2) / kRate;
   if (known.seconds < 10) return true;
   // New music is mastered far louder than the game's.
@@ -388,8 +406,15 @@ void Work() {
     if (song->seconds == 0) {
       Known known;
       known.size = song->size;
+      std::shared_ptr<E4Sound> sound;
+      if (wanted) {
+        sound = std::make_shared<E4Sound>();
+        sound->song = *song;
+        sound->known = false;
+      }
       lock.unlock();
-      const bool done = Learn(path, file, known);
+      if (sound) sound->pcm.resize(kLongestSamples);
+      const bool done = Learn(path, file, known, sound);
       lock.lock();
       if (!done) continue;
       song = std::ranges::find(g_songs, file, &E4Song::file);
@@ -402,6 +427,11 @@ void Work() {
       song->gain = known.gain;
       g_known[file] = known;
       WriteCache();
+      if (sound) {
+        sound->song = *song;
+        sound->known.store(true, std::memory_order_release);
+        continue;
+      }
     }
     if (!wanted || !g_wanted.empty()) continue;
     const E4Song ready = *song;
