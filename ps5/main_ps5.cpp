@@ -350,6 +350,9 @@ int main() {
       scale = line[6] - '0';
     } else if (line.starts_with("rumble=")) {
       setenv("E4_RUMBLE", line.c_str() + 7, 1);  // percent, 0 is off
+    } else if (line.starts_with("name=")) {  // on the leaderboards, in place of the profile's
+      const size_t end = line.find_last_not_of("\r ");
+      if (end > 4 && end != std::string::npos) setenv("E4_PLAYER_NAME", line.substr(5, end - 4).c_str(), 1);
     } else if (line.starts_with("online=0")) {
       online = false;  // no leaderboards, and the profile name stays on the console
     } else if (line.starts_with("server_name=")) {
@@ -358,6 +361,7 @@ int main() {
       setenv("E4_SERVER", line.substr(7, line.find_last_not_of("\r ") - 6).c_str(), 1);
     }
   }
+  setenv("E4_ARGS_FILE", (user + "/args.txt").c_str(), 1);  // for the switch in Help & Options, Network
   if (online) {
     setenv("E4_ONLINE_FOLDER", user.c_str(), 1);
   }

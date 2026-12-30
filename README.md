@@ -31,7 +31,10 @@ It also changes what the player sees: PlayStation button pictures, a start scree
 
 - `scale=1`, `2` or `3`: draws in 720p, 1440p or 4K (the default)
 - `rumble=0` to `100`: vibration strength in percent, 35 without it
-- `online=0`: no leaderboards or versus, and nothing is sent
+- `online=0`: no leaderboards or versus, and nothing is sent. Also in the game: Help & Options, Network
+- `name=Someone`: your name on the leaderboards, in place of your PS5 profile name: 2 to 15 letters, digits, spaces, `_`, `.`
+  or `-`. If someone has it already, the app says so and you keep the name you had.
+  Also in the game: Help & Options, Network
 - `server=https://games.example.org/e4/api.php`: another server than the one the app was built for. Each server gets its
   own player and key.
 - `server_name=My Server`: what the game calls it
@@ -128,6 +131,7 @@ the files S4 shows its own two.
 - `src/e4_ps5_look.cpp`: button pictures, texts and credits
 - `src/e4_online.cpp`: leaderboards
 - `src/e4_achievements.cpp`: achievement list and notifications
+- `src/e4_network.cpp`: Network in Help & Options: online on or off, and the leaderboard name
 - `src/e4_preset.cpp`: S4's song list, its waveform, and a fix for music that restarts by mistake
 - `src/e4_songs.cpp`, `src/e4_tempo.cpp`: the player's own songs for S4 and their tempo
 - `src/e4_versus.cpp`, `src/e4_relay.cpp`: versus sessions and their connection

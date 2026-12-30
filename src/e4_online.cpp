@@ -2,7 +2,9 @@
 // server in ../server instead.
 //   scores:   sub_823473C8 queues them in <folder>/online/<profile>_scores.txt, and a thread sends them
 //   rankings: the enumerators of sub_823BC8D8 and sub_823BC938 are filled from the server
-//   player:   <folder>/online/<profile>.txt holds "id key name", then the profile name it was made from
+//   player:   <folder>/online/<profile>.txt holds "id key name", then the profile name it was made from,
+//             or the one the player picked: name= in args.txt, which the Network menu writes
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -14,6 +16,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <random>
 #include <sys/stat.h>
@@ -136,7 +139,7 @@ class Online {
 
   bool Account(E4Account& account) {
     std::lock_guard lock(mutex_);
-    if (!enabled_) return false;
+    if (!enabled_ || paused_) return false;
     account = {static_cast<u32>(player_), server_, key_, name_};
     return true;
   }
@@ -151,6 +154,15 @@ class Online {
     folder_ = std::string(folder) + "/online";
     mkdir(folder_.c_str(), 0777);
     profile_ = e4::ProfileName();
+    console_name_ = profile_;
+    if (const char* name = std::getenv("E4_PLAYER_NAME"); name && *name) {
+      if (AllowedName(name)) {
+        profile_ = name;
+        chosen_ = true;
+      } else {
+        e4::Tell("The name in args.txt is not possible: 2 to 15 letters, digits, spaces, _ . - and a letter or digit first.");
+      }
+    }
     file_ = e4::ProfileId();
     if (const char* server = std::getenv("E4_SERVER"); server && *server && server_ != server) {
       // Another server gets a key of its own. It could play as this player on the first one if it saw that key.
@@ -177,7 +189,7 @@ class Online {
 
   void AddScore(u32 board, i64 rating, std::string columns) {
     std::lock_guard lock(mutex_);
-    if (!enabled_) return;
+    if (!enabled_ || paused_) return;
     scores_.push_back({board, rating, std::move(columns)});
     if (scores_.size() > 200) scores_.pop_front();
     SaveScoresLocked();
@@ -223,7 +235,78 @@ class Online {
     std::erase_if(reads_, [&](const Read& read) { return read.handle == handle; });
   }
 
+  /** Stops or goes on with everything that is sent. A game that started without online needs a new start for it. */
+  void Pause(bool pause) {
+    std::lock_guard lock(mutex_);
+    paused_ = pause;
+    wake_.notify_all();
+  }
+
+  bool Running() {
+    std::lock_guard lock(mutex_);
+    return enabled_;
+  }
+
+  /** Asks the server for another name. The answer comes later in RenameState. */
+  void Rename(std::string name) {
+    {
+      std::lock_guard lock(mutex_);
+      if (rename_.busy) return;
+      rename_ = {true, false, "Asking the server..."};
+    }
+    std::thread([this, name = std::move(name)] {
+      std::string message;
+      const bool done = RenameNow(name, message);
+      std::lock_guard lock(mutex_);
+      rename_ = {false, done, message};
+    }).detach();
+  }
+  E4Rename RenameState() {
+    std::lock_guard lock(mutex_);
+    return rename_;
+  }
+
  private:
+  bool RenameNow(const std::string& name, std::string& message) {
+    std::lock_guard names(names_);
+    std::string key;
+    u64 id;
+    {
+      std::lock_guard lock(mutex_);
+      key = key_;
+      id = player_;
+      if (!enabled_ || paused_ || key.empty()) {
+        message = enabled_ && !paused_ ? "Not registered with the server yet. Try again in a minute." : "Network features are off.";
+        return false;
+      }
+    }
+    // The server's names are unique whatever their case, and it checks and changes in one step.
+    const e4::Response response = e4::Http(server_, key, "do=rename&name=" + e4::UrlEncode(name));
+    const std::string answer = Split(response.text, '\n')[0];
+    REXLOG_INFO("online: chosen name: {} {}", response.status, answer);
+    if (response.status == 200 && answer == "ok") {
+      registered_as_ = profile_ = name;
+      chosen_ = name != console_name_;  // back to the console's name: follow that again
+      const bool saved = SavePlayer(id, key, name) & E4SaveArgument("name=", chosen_ ? name : "");
+      SignIn(id, key, name);
+      message = saved ? "Your name is now " + name + "." : "Your name is now " + name + ", but it could not be saved here.";
+      return true;
+    }
+    switch (response.status) {
+      case 409: message = "Another player already has that name."; break;
+      case 422: message = "The server does not take that name."; break;
+      case 429: message = "Too many changes. Try again in an hour."; break;
+      case 401: message = "The server does not know this player. Restart the game."; Forget(); break;
+      case 403: message = "This player is banned."; break;
+      default: message = "The server is not answering. Try again later."; break;
+    }
+    return false;
+  }
+
+  bool SavePlayer(u64 id, const std::string& key, const std::string& name) {
+    return WriteFile(file_ + ".txt", std::to_string(id) + " " + key + " " + name + "\n" + registered_as_ + "\n");
+  }
+
   void LoadPlayer() {
     std::ifstream file(folder_ + "/" + file_ + ".txt");
     std::string id, key, name;
@@ -272,6 +355,13 @@ class Online {
     WriteFile(file_ + "_scores.txt", text);
   }
 
+  /** As the server has it, so that a wrong one can be told without asking. */
+  static bool AllowedName(std::string_view name) {
+    const auto plain = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'); };
+    return name.size() >= 2 && name.size() <= 15 && plain(name[0]) &&
+           std::all_of(name.begin(), name.end(), [&](char c) { return plain(c) || c == ' ' || c == '_' || c == '.' || c == '-'; });
+  }
+
   /** The profile name, or with a number behind it when someone else has it. */
   std::string Candidate(int attempt) const {
     if (attempt == 0) return profile_;
@@ -284,6 +374,8 @@ class Online {
   void Register() {
     bool told = false;
     for (int attempt = 0;;) {
+      WaitWhilePaused();
+      std::unique_lock names(names_);  // not while the player changes the name
       std::string key, current;
       u64 id;
       {
@@ -309,11 +401,22 @@ class Online {
         }
         if (!key.empty()) {
           registered_as_ = profile_;
-          WriteFile(file_ + ".txt", std::to_string(id) + " " + key + " " + name + "\n" + profile_ + "\n");
+          SavePlayer(id, key, name);
           SignIn(id, key, name);
-          e4::Tell("Leaderboards are on. Your scores are public under the name " + name + ".");
+          e4::Tell("Leaderboards are on. Your scores are public under the name " + name +
+                   ". To change your display name or disable network features, please visit options.");
           return;
         }
+      }
+      if (chosen_ && (response.status == 409 || response.status == 422)) {
+        // A name that the player picked gets no number. The old one stays, and without one the profile's is next.
+        e4::Tell("The name " + profile_ + (response.status == 409 ? " is taken." : " is not allowed.") +
+                  (key.empty() ? "" : " You are still " + current + "."));
+        chosen_ = false;
+        profile_ = console_name_;
+        if (!key.empty()) return;
+        attempt = 0;
+        continue;
       }
       if (settled && response.status != 401) return;  // the one with the number stays
       REXLOG_WARN("online: name: {} {}", response.status, lines[0]);
@@ -326,6 +429,7 @@ class Online {
       if (!told) e4::Tell("The leaderboard server is not answering. Scores are kept and sent later.");
       told = true;
       attempt = 0;
+      names.unlock();
       std::this_thread::sleep_for(60s);
     }
   }
@@ -337,6 +441,11 @@ class Online {
     player_ = 0;
   }
 
+  void WaitWhilePaused() {
+    std::unique_lock lock(mutex_);
+    wake_.wait(lock, [&] { return !paused_; });
+  }
+
   void SendLoop() {
     Register();
     for (;;) {
@@ -344,7 +453,7 @@ class Online {
       std::string key;
       {
         std::unique_lock lock(mutex_);
-        wake_.wait(lock, [&] { return !scores_.empty(); });
+        wake_.wait(lock, [&] { return !scores_.empty() && !paused_; });
         score = scores_.front();
         key = key_;
       }
@@ -375,6 +484,10 @@ class Online {
         wake_.wait(lock, [&] { return !reads_.empty(); });
         read = std::move(reads_.front());
         reads_.pop_front();
+        if (paused_) {
+          FinishLocked(read.overlapped, kErrorTimeout, 0);
+          continue;
+        }
         active_ = &read;
         key = key_;
       }
@@ -450,10 +563,14 @@ class Online {
   std::mutex mutex_;
   std::condition_variable wake_;
   std::atomic<bool> signed_in_{false};
-  bool started_ = false, enabled_ = false;
+  bool started_ = false, enabled_ = false, paused_ = false;
+  E4Rename rename_;
+  std::mutex names_;  // held while a name is asked for, and taken before mutex_
   u8* base_ = nullptr;
   std::string folder_, server_ = E4_SERVER_URL, key_, name_;
   std::string profile_, registered_as_, file_;  // file_: the profile's id, which names its files
+  std::string console_name_;  // the profile's name, also when the player picked another: chosen_
+  bool chosen_ = false;
   u64 player_ = 0;
   std::deque<Score> scores_;
   std::map<u32, Read> enumerators_;
@@ -470,6 +587,10 @@ Online& TheOnline() {
 
 void E4OnlineFrame(u8* base) { TheOnline().Frame(base); }
 bool E4GetAccount(E4Account& account) { return TheOnline().Account(account); }
+void E4PauseOnline(bool pause) { TheOnline().Pause(pause); }
+bool E4OnlineRunning() { return TheOnline().Running(); }
+void E4StartRename(const std::string& name) { TheOnline().Rename(name); }
+E4Rename E4RenameState() { return TheOnline().RenameState(); }
 
 void E4Finish(u8* base, u32 overlapped, u32 error, u32 length) {
   u8* p = base + overlapped;
@@ -639,5 +760,8 @@ REX_HOOK_RAW(sub_823C0738) {
     ctx.r3.u64 = 0;
   }
 #endif
-  if (user == 0) E4AchievementsInput(base, state);
+  if (user == 0) {
+    E4AchievementsInput(base, state);
+    E4NetworkInput(base, state);
+  }
 }

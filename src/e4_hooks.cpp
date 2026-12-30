@@ -425,6 +425,7 @@ REX_HOOK_RAW(sub_8234E2F0) {
   static int frames = 0;
   E4PresetFrame(ctx, base);
   E4AchievementsDraw(ctx, base);
+  E4NetworkDraw(ctx, base);
   __imp__sub_8234E2F0(ctx, base);
   if (!g_startup) {
     E4OnlineFrame(base);

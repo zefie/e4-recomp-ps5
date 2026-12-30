@@ -394,6 +394,7 @@ void E4LookStart(u8* base) {
     E4SetText(base, 0x8217FE70 + language * 0x500, u" ");
   }
   MoveCredits(base);
+  E4NetworkMenu(base);
 }
 
 REX_EXTERN(sub_823B56E0);  // Font::Begin
@@ -574,6 +575,13 @@ REX_HOOK_RAW(sub_823B6488) {
   const u32 name = ctx.r4.u32;
   __imp__sub_823B6488(ctx, base);
   if (name && ctx.r3.u32) PutArt(base, reinterpret_cast<const char*>(base + name), ctx.r3.u32);
+}
+
+void E4SetWord(u8* base, u32 address, u32 value) {
+  u8* const p = base + address;
+  Writable writable(p, p + 4, PROT_READ);
+  if (!writable) return;
+  for (int i = 0; i < 4; ++i) p[i] = static_cast<u8>(value >> (24 - i * 8));
 }
 
 void E4SetText(u8* base, u32 address, std::u16string_view text) {

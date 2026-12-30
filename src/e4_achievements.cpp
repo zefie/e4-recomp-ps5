@@ -24,7 +24,7 @@ REX_EXTERN(sub_82354868);  // D3DDevice_Clear
 
 namespace {
 
-constexpr u32 kDevice = 0x8820DF84, kTitleFont = 0x82773C18, kTextFont = 0x827739F0;
+constexpr u32 kDevice = 0x8820DF84;
 constexpr u32 kUp = 1, kDown = 2, kCircle = 0x2000;
 constexpr size_t kRows = 8;
 
@@ -66,9 +66,9 @@ std::u16string Wide(const std::string& text) {
   return out;
 }
 
-enum Align { kLeft = 0, kRight = 1, kCenter = 2 };
-/** x and y in the game's 1280x720, y at the middle of the line. */
-void Draw(PPCContext& ctx, u8* base, const std::string& text, u32 font, float scale, float x, float y, u32 color, Align align) {
+}  // namespace
+
+void E4DrawText(PPCContext& ctx, u8* base, const std::string& text, u32 font, float scale, float x, float y, u32 color, E4Align align) {
   const std::u16string wide = Wide(text).substr(0, 200);
   if (wide.empty()) return;
   const float across = LoadF(base + 0x881E9F70), down = LoadF(base + 0x82797DB8);
@@ -102,7 +102,15 @@ void Draw(PPCContext& ctx, u8* base, const std::string& text, u32 font, float sc
   ctx.r1.u64 = stack;
 }
 
-}  // namespace
+void E4ClearScreen(PPCContext& ctx, u8* base) {
+  ctx.r3.u64 = REX_LOAD_U32(kDevice);
+  ctx.r4.u64 = ctx.r5.u64 = 0;
+  ctx.r6.u64 = 63;
+  ctx.r7.u64 = 0xFF000000;
+  ctx.f1.f64 = 1;
+  ctx.r9.u64 = ctx.r10.u64 = 0;
+  sub_82354868(ctx, base);
+}
 
 void E4AchievementsStart(rex::kernel::TitleRuntime& title) {
   g_manager = &title.GetAchievementManager();
@@ -123,13 +131,7 @@ void E4AchievementsDraw(PPCContext& ctx, u8* base) {
   }
   if (!g_open) return;
   const PPCContext before = ctx;
-  ctx.r3.u64 = REX_LOAD_U32(kDevice);
-  ctx.r4.u64 = ctx.r5.u64 = 0;
-  ctx.r6.u64 = 63;
-  ctx.r7.u64 = 0xFF000000;
-  ctx.f1.f64 = 1;
-  ctx.r9.u64 = ctx.r10.u64 = 0;
-  sub_82354868(ctx, base);
+  E4ClearScreen(ctx, base);
   size_t earned = 0;
   u32 score = 0, whole = 0;
   for (const rex::Achievement& a : g_list) {
@@ -137,18 +139,18 @@ void E4AchievementsDraw(PPCContext& ctx, u8* base) {
     score += a.unlocked ? a.gamerscore : 0;
     whole += a.gamerscore;
   }
-  Draw(ctx, base, "Achievements", kTitleFont, .8f, 640, 62, 0xFFFFFF00, kCenter);
-  Draw(ctx, base, std::to_string(earned) + " of " + std::to_string(g_list.size()) + " earned, " + std::to_string(score) + " of " +
-                      std::to_string(whole) + " points", kTextFont, .5f, 640, 104, 0xFF00FFFF, kCenter);
+  E4DrawText(ctx, base, "Achievements", kE4TitleFont, .8f, 640, 62, 0xFFFFFF00, kE4Center);
+  E4DrawText(ctx, base, std::to_string(earned) + " of " + std::to_string(g_list.size()) + " earned, " + std::to_string(score) + " of " +
+                      std::to_string(whole) + " points", kE4TextFont, .5f, 640, 104, 0xFF00FFFF, kE4Center);
   for (size_t i = g_first; i < std::min(g_list.size(), g_first + kRows); ++i) {
     const rex::Achievement& a = g_list[i];
     const float y = 152 + static_cast<float>(i - g_first) * 62;
-    Draw(ctx, base, a.label, kTitleFont, .55f, 190, y, a.unlocked ? 0xFF00FF60 : 0xFF909090, kLeft);
-    Draw(ctx, base, a.unlocked ? "Earned  " + std::to_string(a.gamerscore) : std::to_string(a.gamerscore), kTextFont, .5f, 1090, y,
-         a.unlocked ? 0xFF00FF60 : 0xFF909090, kRight);
-    Draw(ctx, base, a.GetDescription().empty() ? a.description : a.GetDescription(), kTextFont, .45f, 190, y + 25, a.unlocked ? 0xFFFFFFFF : 0xFF707070, kLeft);
+    E4DrawText(ctx, base, a.label, kE4TitleFont, .55f, 190, y, a.unlocked ? 0xFF00FF60 : 0xFF909090, kE4Left);
+    E4DrawText(ctx, base, a.unlocked ? "Earned  " + std::to_string(a.gamerscore) : std::to_string(a.gamerscore), kE4TextFont, .5f, 1090, y,
+         a.unlocked ? 0xFF00FF60 : 0xFF909090, kE4Right);
+    E4DrawText(ctx, base, a.GetDescription().empty() ? a.description : a.GetDescription(), kE4TextFont, .45f, 190, y + 25, a.unlocked ? 0xFFFFFFFF : 0xFF707070, kE4Left);
   }
-  Draw(ctx, base, g_list.size() > kRows ? "Up and down: more     Circle: back" : "Circle: back", kTextFont, .5f, 640, 672, 0xFFFF8000, kCenter);
+  E4DrawText(ctx, base, g_list.size() > kRows ? "Up and down: more     Circle: back" : "Circle: back", kE4TextFont, .5f, 640, 672, 0xFFFF8000, kE4Center);
   ctx = before;
 }
 

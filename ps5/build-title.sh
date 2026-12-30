@@ -24,6 +24,7 @@ $cxx "${server[@]}" -c $P/src/e4_online.cpp -o $build/obj/e4_online.o &
 $cxx -c $P/src/e4_relay.cpp -o $build/obj/e4_relay.o &
 $cxx -c $P/src/e4_versus.cpp -o $build/obj/e4_versus.o &
 $cxx -c $P/src/e4_achievements.cpp -o $build/obj/e4_achievements.o &
+$cxx -c $P/src/e4_network.cpp -o $build/obj/e4_network.o &
 $cxx -c $P/src/e4_preset.cpp -o $build/obj/e4_preset.o &
 $cxx -c $P/src/e4_songs.cpp -o $build/obj/e4_songs.o &
 $cxx -c $P/src/e4_tempo.cpp -o $build/obj/e4_tempo.o &
@@ -67,14 +68,14 @@ mods=; for m in rexapu rexapu-ps5 rexhid rexhid-ps5 rexui rexui-ps5 rexkernel re
 game=$P/build/ps5-game/libe4game.a
 if [ $public ]; then
   python3 $P/ondevice/make-bridge.py llvm-nm-22 $P/ondevice/needs-ps5.txt $build/bridge.S \
-    $build/obj/{main_ps5,e4_hooks,e4_online,e4_relay,e4_versus,e4_achievements,e4_preset,e4_songs,e4_tempo,e4_online_ps5,e4_ps5_look}.o
+    $build/obj/{main_ps5,e4_hooks,e4_online,e4_relay,e4_versus,e4_achievements,e4_network,e4_preset,e4_songs,e4_tempo,e4_online_ps5,e4_ps5_look}.o
   clang-18 --target=x86_64-sie-ps5 -c $build/bridge.S -o $build/obj/bridge.o
   game="$build/obj/bridge.o $(ls $build/obj/{gamecode_,progress_}*.o) $build/obj/embedded.o $build/obj/s8_compat.o $L/librexcodegen.a $llvm/target/lib/*.a"
 fi
 rest=$(ls $L/*.a | grep -vE "rexcodegen|xenos-null|$(echo $mods | xargs -n1 basename | paste -sd'|')"; find $P/build/ps5-rex -name '*.a' -not -path "$L/*")
 $sdk/bin/prospero-lld -T $native/ps5-pie-unwind.ld -L $native --eh-frame-hdr --error-limit=${ERRS:-0} --Map=$build/title.map \
   --version-script $native/app-symbols.map --exclude-libs=ALL "${link_flags[@]}" -e _start -o $build/llvm-pie.elf \
-  $build/obj/{app_crt,app_cpp_runtime,main_ps5,e4_hooks,e4_online,e4_relay,e4_versus,e4_achievements,e4_preset,e4_songs,e4_tempo,e4_online_ps5,e4_https,e4_ps5_look}.o --gc-sections --whole-archive $mods --no-whole-archive \
+  $build/obj/{app_crt,app_cpp_runtime,main_ps5,e4_hooks,e4_online,e4_relay,e4_versus,e4_achievements,e4_network,e4_preset,e4_songs,e4_tempo,e4_online_ps5,e4_https,e4_ps5_look}.o --gc-sections --whole-archive $mods --no-whole-archive \
   --start-group $game $build/libmbedtls.a $rest --end-group "${link_inputs[@]}" $agc --as-needed "${link_stubs[@]}"
 if [ $public ]; then
   names=$(llvm-nm-22 --defined-only $build/llvm-pie.elf | grep -cE ' [tTwWdDrR] _?_?(imp__)?sub_[0-9A-F]{8}$' || true)

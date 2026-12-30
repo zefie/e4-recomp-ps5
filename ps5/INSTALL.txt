@@ -1,4 +1,4 @@
-Every Extend Extra Extreme for PS5, version 1.0
+Every Extend Extra Extreme for PS5, version 1.0.1
 ===============================================
 
 A port for jailbroken PS5 consoles. It contains nothing of the game:
@@ -29,6 +29,8 @@ Make a text file userdata/args.txt, with one setting on each line:
   scale=2      draws in 1440p instead of 4K, scale=1 in 720p
   rumble=20    vibration in percent, 0 is off, 35 without this line
   online=0     no leaderboards or versus, and nothing is sent
+  name=...     your name on the leaderboards, in place of your PS5 profile name:
+               2 to 15 letters, digits, spaces, _ . or -
   server=https://...   another server for leaderboards and versus
   server_name=...      and what the game calls it
 
