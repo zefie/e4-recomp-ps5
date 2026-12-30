@@ -70,7 +70,6 @@ if [ $public ]; then
     $build/obj/{main_ps5,e4_hooks,e4_online,e4_relay,e4_versus,e4_achievements,e4_preset,e4_songs,e4_tempo,e4_online_ps5,e4_ps5_look}.o
   clang-18 --target=x86_64-sie-ps5 -c $build/bridge.S -o $build/obj/bridge.o
   game="$build/obj/bridge.o $(ls $build/obj/{gamecode_,progress_}*.o) $build/obj/embedded.o $build/obj/s8_compat.o $L/librexcodegen.a $llvm/target/lib/*.a"
-  link_flags+=(--undefined=__register_frame)
 fi
 rest=$(ls $L/*.a | grep -vE "rexcodegen|xenos-null|$(echo $mods | xargs -n1 basename | paste -sd'|')"; find $P/build/ps5-rex -name '*.a' -not -path "$L/*")
 $sdk/bin/prospero-lld -T $native/ps5-pie-unwind.ld -L $native --eh-frame-hdr --error-limit=${ERRS:-0} --Map=$build/title.map \

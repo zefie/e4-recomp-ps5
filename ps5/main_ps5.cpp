@@ -27,7 +27,12 @@
 #include "gamecode_build.h"
 #include "progress_music.h"
 #include "progress_screen.h"
-extern "C" void __register_frame(void*);
+// LLVM's unwinder. Its __register_frame takes a single entry, not a table as GCC's does.
+extern "C" void __unw_add_dynamic_eh_frame_section(uintptr_t start);
+struct dwarf_eh_bases {
+  uintptr_t tbase, dbase, func;
+};
+extern "C" const void* _Unwind_Find_FDE(const void* pc, dwarf_eh_bases* bases);
 #endif
 
 #include <rex/app/title_app.h>
@@ -252,7 +257,16 @@ std::string PrepareGameCode(const std::string& package, const std::string& user,
     return result == 0 ? static_cast<uint8_t*>(region.write_view) : nullptr;
   }, image);
   if (!why.empty()) return why;
-  __register_frame(image.unwind);
+  // The engine ends a game thread with an exception, which goes through the game's code.
+  __unw_add_dynamic_eh_frame_section(reinterpret_cast<uintptr_t>(image.unwind));
+  size_t found = 0;
+  constexpr size_t kProbes = 64;
+  for (size_t i = 0; i < kProbes; ++i) {
+    dwarf_eh_bases bases = {};
+    found += _Unwind_Find_FDE(image.base + image.code_size / kProbes * i + 1, &bases) != nullptr;
+  }
+  std::fprintf(stderr, "unwind tables: %zu of %zu places found\n", found, kProbes);
+  if (found < kProbes / 2) return "the game's code cannot be unwound";
   clock_gettime(CLOCK_MONOTONIC, &now);
   std::fprintf(stderr, "game code: %zu MB at %p, ready after %ld s\n", image.size >> 20, static_cast<void*>(image.base), static_cast<long>(now.tv_sec - start.tv_sec));
   return {};
@@ -323,6 +337,9 @@ int main() {
       "--kernel.license_mask=1",
 #endif
   };
+  // Shaders declare exports of up to 16 MB and write little of that. Copied back to the title's memory from an older frame,
+  // the rest can wipe newer data.
+  arguments.push_back("--gpu.xenos.readback_memexport=false");
   int scale = 3;
   bool online = true;
   std::ifstream extra(user + "/args.txt");

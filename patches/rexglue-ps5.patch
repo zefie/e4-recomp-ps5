@@ -3405,6 +3405,60 @@ index 4259eb3..7a1f687 100644
  )
    find_package(PkgConfig REQUIRED)
    pkg_check_modules(X11_XCB REQUIRED x11-xcb)
+diff --git a/src/gpu/xenos/host/present_policy.h b/src/gpu/xenos/host/present_policy.h
+index 5829989..ced6df7 100644
+--- a/src/gpu/xenos/host/present_policy.h
++++ b/src/gpu/xenos/host/present_policy.h
+@@ -17,12 +17,18 @@
+ #include <mutex>
+ #include <string_view>
+ 
++#include <rex/platform.h>
+ #include <rex/types.h>
+ 
+ namespace rex::gpu {
+ 
+ /** Overlay only paints, which draw no new guest frame, run at most this often. */
++#if REX_PLATFORM_PS5
++// Longer than a frame, so that the game's frames set the pace and none falls between two paints.
++inline constexpr std::chrono::nanoseconds kOverlayPaintInterval{25'000'000};
++#else
+ inline constexpr std::chrono::nanoseconds kOverlayPaintInterval{16'666'667};
++#endif
+ 
+ /** The sync interval and tearing choice of one DXGI Present. */
+ struct PresentSync {
+diff --git a/src/gpu/xenos/host/presenter.cpp b/src/gpu/xenos/host/presenter.cpp
+index 9d9ab84..f42ef40 100644
+--- a/src/gpu/xenos/host/presenter.cpp
++++ b/src/gpu/xenos/host/presenter.cpp
+@@ -10,6 +10,7 @@
+  */
+ 
+ #include <algorithm>
++#include <thread>
+ #include <atomic>
+ #include <cctype>
+ #include <utility>
+@@ -705,6 +706,18 @@ bool Presenter::IsSurfaceOnMonitorFromUIThread() const {
+ }
+ 
+ Presenter::PaintResult Presenter::PaintAndPresent(bool execute_ui_drawers) {
++#if REX_PLATFORM_PS5
++  // The display takes a new picture at any time, so nothing else holds this back to its 60 Hz. Pictures may come a little
++  // early, a steady 60 a second never waits here.
++  {
++    using namespace std::chrono;
++    static steady_clock::time_point next;
++    if (steady_clock::now() + microseconds(1500) < next) {
++      std::this_thread::sleep_until(next);
++    }
++    next = std::max(steady_clock::now(), next) + microseconds(16667);
++  }
++#endif
+   REX_ASSERT(!(execute_ui_drawers && !is_in_ui_thread_paint_));
+   REX_ASSERT(surface_paint_connection_state_ == SurfacePaintConnectionState::kConnectedPaintable);
+   if (IsPaintConnectionVsyncStale(surface_paint_connection_vsync_, driver_.IsVSyncEnabled())) {
 diff --git a/src/gpu/xenos/host/surface.cpp b/src/gpu/xenos/host/surface.cpp
 index 66f0c7e..56baa98 100644
 --- a/src/gpu/xenos/host/surface.cpp
@@ -3634,6 +3688,64 @@ index 34c3352..66c8b94 100644
    switch (present_result) {
      case VK_SUCCESS:
        return PaintResult::kPresented;
+diff --git a/src/gpu/xenos/host/xenos_presentation.cpp b/src/gpu/xenos/host/xenos_presentation.cpp
+index 29af0c2..772537b 100644
+--- a/src/gpu/xenos/host/xenos_presentation.cpp
++++ b/src/gpu/xenos/host/xenos_presentation.cpp
+@@ -74,7 +74,12 @@ void XenosPresentation::SetOverlays(ImDrawData& draw_data) {
+ }
+ 
+ void XenosPresentation::Present() {
++#if REX_PLATFORM_PS5
++  // Not forced: a forced paint skips the pacing, and paints that bring nothing new ran 200 times a second.
++  presenter_->Paint(false);
++#else
+   presenter_->Paint(true);
++#endif
+   draw_data_ = nullptr;
+ }
+ 
+diff --git a/src/gpu/xenos/pipeline/texture/cache.cpp b/src/gpu/xenos/pipeline/texture/cache.cpp
+index 85f8f8b..d56c590 100644
+--- a/src/gpu/xenos/pipeline/texture/cache.cpp
++++ b/src/gpu/xenos/pipeline/texture/cache.cpp
+@@ -415,6 +415,20 @@ void TextureCache::MarkRangeAsResolved(u32 start_unscaled, u32 length_unscaled)
+     }
+   }
+ 
++  // The host can track memory in larger pages than the 4 KB that titles align to, 16 KB on a PS5. What else is in the
++  // first and the last page counts as valid from here on, so it has to be uploaded. A scaled resolve did not do that, and
++  // vertices and small textures next to a render target's copy were lost.
++  if (IsDrawResolutionScaled()) {
++    const u32 page_size = UINT32_C(1) << GetSharedMemory().GetPageSizeLog2();
++    const u32 end = start_unscaled + length_unscaled;
++    if (start_unscaled & (page_size - 1)) {
++      GetSharedMemory().RequestRange(start_unscaled & ~(page_size - 1), page_size);
++    }
++    if (end & (page_size - 1)) {
++      GetSharedMemory().RequestRange(end & ~(page_size - 1), page_size);
++    }
++  }
++
+   // Toggling a texture between scaled and unscaled relies on this invalidation.
+   GetSharedMemory().RangeWrittenByGPU(start_unscaled, length_unscaled);
+ }
+diff --git a/src/gpu/xenos/shared_memory.h b/src/gpu/xenos/shared_memory.h
+index 0364661..5e55df0 100644
+--- a/src/gpu/xenos/shared_memory.h
++++ b/src/gpu/xenos/shared_memory.h
+@@ -178,8 +178,11 @@ class REX_GPU_XENOS_API SharedMemory : public rex::NonCopyable, public IPhysical
+ 
+   IPhysicalMemory& GetMemory() const { return physical_memory_; }
+ 
++ public:
+   u32 GetPageSizeLog2() const { return page_size_log2_; }
+ 
++ protected:
++
+   u32 GetHostGPUMemorySparseGranularityLog2() const {
+     return host_gpu_memory_sparse_granularity_log2_;
+   }
 diff --git a/src/gpu/xenos/vulkan/texture_cache.cpp b/src/gpu/xenos/vulkan/texture_cache.cpp
 index 98d0ec9..45755bd 100644
 --- a/src/gpu/xenos/vulkan/texture_cache.cpp
