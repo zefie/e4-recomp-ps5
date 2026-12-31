@@ -1,6 +1,6 @@
 // PS5 title entry. The player's own game package goes next to eboot.bin under any name. It is read in place.
 //   PPSA58410/<package>             the LIVE, PIRS or CON package
-//   PPSA58410/userdata/logs         one log per start
+//   PPSA58410/userdata/logs         warnings and errors of the last three starts, or everything with log=1
 //   PPSA58410/userdata/user         saves and shader caches
 //   PPSA58410/userdata/gamecode     the game's code, made from the package on the first start
 //   PPSA58410/userdata/boot.cache   the explosion sprites the game draws on its first start
@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <sys/stat.h>
@@ -81,6 +82,20 @@ std::string MakeUserFolder() {
   for (;;) {
     sleep(1);
   }
+}
+
+/** Leaves the newest logs of earlier starts, name_NNN.log, and deletes the ones before them. */
+void TidyLogs(const std::string& folder, const std::string& name, size_t keep) {
+  std::vector<std::pair<long, std::filesystem::path>> logs;
+  std::error_code error;
+  for (std::filesystem::directory_iterator it(folder, error), end; !error && it != end; it.increment(error)) {
+    const std::string file = it->path().filename().string(), start = name + "_";
+    if (!file.starts_with(start) || !file.ends_with(".log") || file.size() <= start.size() + 4) continue;
+    const std::string number = file.substr(start.size(), file.size() - start.size() - 4);
+    if (number.find_first_not_of("0123456789") == std::string::npos) logs.emplace_back(std::strtol(number.c_str(), nullptr, 10), it->path());
+  }
+  std::sort(logs.begin(), logs.end());
+  for (size_t i = 0; i + keep < logs.size(); ++i) std::filesystem::remove(logs[i].second, error);
 }
 
 __attribute__((format(printf, 1, 2))) void Notify(const char* format, ...) {
@@ -324,7 +339,6 @@ int main() {
   }
   const std::string licence = "--kernel.license_mask=" + std::to_string(LicenceBits(package));
 #endif
-  setenv("E4_FPS", "1", 0);
   // The driver's own cache would go in /app0, which takes no writes.
   setenv("MESA_SHADER_CACHE_DISABLE", "true", 1);
   std::vector<std::string> arguments = {
@@ -341,7 +355,8 @@ int main() {
   // the rest can wipe newer data.
   arguments.push_back("--gpu.xenos.readback_memexport=false");
   int scale = 3;
-  bool online = true;
+  bool online = true, answered = false;  // answered: args.txt says whether online features are wanted
+  bool log = false;
   std::ifstream extra(user + "/args.txt");
   for (std::string line; std::getline(extra, line);) {
     if (line.starts_with("--")) {
@@ -353,10 +368,13 @@ int main() {
     } else if (line.starts_with("name=")) {  // on the leaderboards, in place of the profile's
       const size_t end = line.find_last_not_of("\r ");
       if (end > 4 && end != std::string::npos) setenv("E4_PLAYER_NAME", line.substr(5, end - 4).c_str(), 1);
-    } else if (line.starts_with("online=0")) {
-      online = false;  // no leaderboards, and the profile name stays on the console
+    } else if (line.starts_with("online=")) {
+      answered = true;
+      online = !line.starts_with("online=0");  // 0: no leaderboards, and the profile name stays on the console
     } else if (line.starts_with("server_name=")) {
       setenv("E4_SERVER_TITLE", line.substr(12, line.find_last_not_of("\r ") - 11).c_str(), 1);
+    } else if (line.starts_with("log=1")) {
+      log = true;
     } else if (line.starts_with("server=https://")) {  // another server than the one the app was built for
       setenv("E4_SERVER", line.substr(7, line.find_last_not_of("\r ") - 6).c_str(), 1);
     }
@@ -364,12 +382,21 @@ int main() {
   setenv("E4_ARGS_FILE", (user + "/args.txt").c_str(), 1);  // for the switch in Help & Options, Network
   if (online) {
     setenv("E4_ONLINE_FOLDER", user.c_str(), 1);
+    if (!answered) setenv("E4_ONLINE_ASK", "1", 1);  // the title asks before anything is sent
   }
   // The player's songs for S4. The folder itself, since /app0 may not show a file that comes later.
   const std::string music = user.substr(0, user.rfind('/')) + "/music";
   mkdir(music.c_str(), 0777);
   setenv("E4_MUSIC_FOLDER", music.c_str(), 1);
   setenv("E4_MUSIC_CACHE", (user + "/music.txt").c_str(), 1);
+  // Few lines and few files by default. log=1 is for finding a fault.
+  if (log) {
+    setenv("E4_FPS", "1", 0);
+    arguments.insert(arguments.begin() + 1, "--log.level=info");
+  } else {
+    arguments.insert(arguments.begin() + 1, "--log.level=warn");
+  }
+  TidyLogs(user + "/logs", "e4", log ? 9 : 2);  // and the one of this start
   arguments.push_back("--gpu.resolution_scale_x=" + std::to_string(scale));
   arguments.push_back("--gpu.resolution_scale_y=" + std::to_string(scale));
   if (scale == 1) {

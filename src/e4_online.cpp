@@ -140,7 +140,8 @@ class Online {
   bool Account(E4Account& account) {
     std::lock_guard lock(mutex_);
     if (!enabled_ || paused_) return false;
-    account = {static_cast<u32>(player_), server_, key_, name_};
+    // Without a key e4_versus.cpp sends nothing either.
+    account = {static_cast<u32>(player_), server_, unanswered_ ? std::string() : key_, name_};
     return true;
   }
 
@@ -180,6 +181,8 @@ class Online {
       // The game opens its leaderboards at once. Registering goes on behind them.
       std::lock_guard lock(mutex_);
       if (name_.empty()) name_ = profile_;
+      const char* ask = std::getenv("E4_ONLINE_ASK");  // set when args.txt has no online= yet
+      unanswered_ = ask && *ask;
       enabled_ = true;
     }
     signed_in_.store(true, std::memory_order_release);
@@ -242,6 +245,17 @@ class Online {
     wake_.notify_all();
   }
 
+  bool Unanswered() {
+    std::lock_guard lock(mutex_);
+    return enabled_ && unanswered_;
+  }
+  void Answer(bool wanted) {
+    std::lock_guard lock(mutex_);
+    unanswered_ = false;
+    paused_ = !wanted;
+    wake_.notify_all();
+  }
+
   bool Running() {
     std::lock_guard lock(mutex_);
     return enabled_;
@@ -275,8 +289,8 @@ class Online {
       std::lock_guard lock(mutex_);
       key = key_;
       id = player_;
-      if (!enabled_ || paused_ || key.empty()) {
-        message = enabled_ && !paused_ ? "Not registered with the server yet. Try again in a minute." : "Network features are off.";
+      if (!enabled_ || SilentLocked() || key.empty()) {
+        message = enabled_ && !SilentLocked() ? "Not registered with the server yet. Try again in a minute." : "Network features are off.";
         return false;
       }
     }
@@ -441,9 +455,12 @@ class Online {
     player_ = 0;
   }
 
+  /** Nothing may be sent: switched off, or the player was not asked yet. */
+  bool SilentLocked() const { return paused_ || unanswered_; }
+
   void WaitWhilePaused() {
     std::unique_lock lock(mutex_);
-    wake_.wait(lock, [&] { return !paused_; });
+    wake_.wait(lock, [&] { return !SilentLocked(); });
   }
 
   void SendLoop() {
@@ -453,7 +470,7 @@ class Online {
       std::string key;
       {
         std::unique_lock lock(mutex_);
-        wake_.wait(lock, [&] { return !scores_.empty() && !paused_; });
+        wake_.wait(lock, [&] { return !scores_.empty() && !SilentLocked(); });
         score = scores_.front();
         key = key_;
       }
@@ -484,7 +501,7 @@ class Online {
         wake_.wait(lock, [&] { return !reads_.empty(); });
         read = std::move(reads_.front());
         reads_.pop_front();
-        if (paused_) {
+        if (SilentLocked()) {
           FinishLocked(read.overlapped, kErrorTimeout, 0);
           continue;
         }
@@ -563,7 +580,7 @@ class Online {
   std::mutex mutex_;
   std::condition_variable wake_;
   std::atomic<bool> signed_in_{false};
-  bool started_ = false, enabled_ = false, paused_ = false;
+  bool started_ = false, enabled_ = false, paused_ = false, unanswered_ = false;
   E4Rename rename_;
   std::mutex names_;  // held while a name is asked for, and taken before mutex_
   u8* base_ = nullptr;
@@ -588,6 +605,8 @@ Online& TheOnline() {
 void E4OnlineFrame(u8* base) { TheOnline().Frame(base); }
 bool E4GetAccount(E4Account& account) { return TheOnline().Account(account); }
 void E4PauseOnline(bool pause) { TheOnline().Pause(pause); }
+bool E4OnlineUnanswered() { return TheOnline().Unanswered(); }
+void E4AnswerOnline(bool wanted) { TheOnline().Answer(wanted); }
 bool E4OnlineRunning() { return TheOnline().Running(); }
 void E4StartRename(const std::string& name) { TheOnline().Rename(name); }
 E4Rename E4RenameState() { return TheOnline().RenameState(); }

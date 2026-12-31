@@ -15,6 +15,10 @@ void E4OnlineFrame(u8* base);
 bool E4OnlineRunning();
 /** Stops all sending until it is called with false. */
 void E4PauseOnline(bool pause);
+/** Whether the player still has to say if online features are wanted. Nothing is sent before that. */
+bool E4OnlineUnanswered();
+/** The player's answer. False stops all sending, as E4PauseOnline does. */
+void E4AnswerOnline(bool wanted);
 struct E4Rename {
   bool busy = false, done = false;
   std::string message;

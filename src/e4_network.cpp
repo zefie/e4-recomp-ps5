@@ -1,4 +1,5 @@
 // Network in the title's Help & Options: online on or off (online=0 in args.txt), and the name on the leaderboards.
+// Before the first connection the title asks whether online features are wanted at all.
 // The entry is a seventh row in the game's own list. The screens behind it are ours, drawn like the achievements.
 #include <algorithm>
 #include <chrono>
@@ -15,6 +16,7 @@
 #include <rex/ppc/hook.h>
 
 #include "e4_online.h"
+#include "e4_online_host.h"
 #include "generated/default/e4_funcs.h"
 
 REX_EXTERN(sub_8228C570);  // plays a menu sound
@@ -32,11 +34,12 @@ constexpr const char* kKeys[] = {"ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZ_.-", "abcde
 constexpr int kKeyRows = static_cast<int>(std::size(kKeys));
 constexpr size_t kLongest = 15;
 
-enum class Page { kClosed, kMenu, kName };
+enum class Page { kClosed, kAsk, kMenu, kName };
 Page g_page = Page::kClosed;
 bool g_added = false;    // the row is in the list
 bool g_release = false;  // the game sees no buttons until all are up again
 bool g_online = true;    // as saved
+bool g_known = false;    // g_online is set
 bool g_asked = false;    // a new name was sent, its answer is awaited
 u32 g_buttons = 0;
 int g_cursor = 0, g_row = 0, g_column = 0;
@@ -46,16 +49,15 @@ std::chrono::steady_clock::time_point g_repeat;
 int KeysIn(int row) { return static_cast<int>(std::strlen(kKeys[row])); }
 
 void Open() {
-  static bool first = true;
-  if (first) g_online = E4OnlineRunning();
-  first = false;
+  if (!g_known) g_online = E4OnlineRunning();
+  g_known = true;
   g_page = Page::kMenu;
   g_cursor = 0;
   g_message.clear();
 }
 
 void SwitchOnline() {
-  if (!E4SaveArgument("online=", g_online ? "0" : "")) {
+  if (!E4SaveArgument("online=", g_online ? "0" : "1")) {  // 1, not nothing, or the next start asks again
     g_message = "The setting could not be saved.";
     REXLOG_ERROR("network: cannot write args.txt");
     return;
@@ -64,6 +66,24 @@ void SwitchOnline() {
   E4PauseOnline(!g_online);
   REXLOG_INFO("network: {}", g_online ? "on" : "off");
   g_message.clear();
+}
+
+/** The question before the first connection. No answer is chosen at first, so that a button pressed to skip the title is none. */
+void AskInput(u32 pressed) {
+  if (pressed & kUp) g_cursor = 0;
+  if (pressed & kDown) g_cursor = 1;
+  if (!(pressed & kCross) || g_cursor < 0) return;
+  g_online = g_cursor == 0;
+  g_known = true;
+  // The answer holds for this start even when it cannot be saved. The next one asks again then.
+  if (!E4SaveArgument("online=", g_online ? "1" : "0")) {
+    REXLOG_ERROR("network: cannot write args.txt");
+    e4::Tell("Your choice about online features could not be saved. You will be asked again next time.");
+  }
+  E4AnswerOnline(g_online);
+  REXLOG_INFO("network: the player chose {}", g_online ? "on" : "off");
+  g_page = Page::kClosed;
+  g_release = true;
 }
 
 /** As the server makes it: no double spaces, and none at the ends. */
@@ -189,6 +209,10 @@ void E4NetworkMenu(u8* base) {
 REX_EXTERN(__imp__sub_8225DC38);
 REX_HOOK_RAW(sub_8225DC38) {
   constexpr u32 kMenu = 0x82850608, kPads = 0x881792F0;
+  if (g_page == Page::kClosed && REX_LOAD_U32(kMenu) != 0 && E4OnlineUnanswered()) {
+    g_cursor = -1;
+    g_page = Page::kAsk;
+  }
   if (g_page != Page::kClosed) return;  // or the game would start its demo behind our screen
   if (g_added && REX_LOAD_U32(kMenu) == 3 && REX_LOAD_U32(kMenu + 4) == 104 && REX_LOAD_U32(kMenu + 12) == kOldRows) {
     bool confirmed = false;
@@ -228,7 +252,8 @@ void E4NetworkInput(u8* base, u32 state) {
       pressed = buttons & (kUp | kDown | kLeft | kRight | kSquare);
       g_repeat = now + 90ms;
     }
-    if (g_page == Page::kMenu) MenuInput(pressed);
+    if (g_page == Page::kAsk) AskInput(pressed);
+    else if (g_page == Page::kMenu) MenuInput(pressed);
     else NameInput(pressed);
   } else if (g_release && buttons == 0) {
     g_release = false;
@@ -257,6 +282,20 @@ void E4NetworkDraw(PPCContext& ctx, u8* base) {
   constexpr u32 kYellow = 0xFFFFFF00, kWhite = 0xFFFFFFFF, kGray = 0xFF909090, kOrange = 0xFFFF8000, kCyan = 0xFF00FFFF;
   const PPCContext before = ctx;
   E4ClearScreen(ctx, base);
+  if (g_page == Page::kAsk) {
+    const auto line = [&](float y, const char* text) { E4DrawText(ctx, base, text, kE4TextFont, .55f, 640, y, kWhite, kE4Center); };
+    E4DrawText(ctx, base, "Online Features", kE4TitleFont, .8f, 640, 62, kYellow, kE4Center);
+    line(170, "Do you want to use leaderboards and online versus?");
+    line(225, "Your profile name, your scores and the versus games you host or join");
+    line(260, "are sent to the game's server. The name is public on the leaderboards.");
+    line(315, "If you choose No, the game does not connect to it.");
+    E4DrawText(ctx, base, "Yes", kE4TitleFont, .7f, 640, 410, g_cursor == 0 ? kYellow : kGray, kE4Center);
+    E4DrawText(ctx, base, "No", kE4TitleFont, .7f, 640, 480, g_cursor == 1 ? kYellow : kGray, kE4Center);
+    E4DrawText(ctx, base, "You can change this later in Help & Options, Network.", kE4TextFont, .5f, 640, 570, kCyan, kE4Center);
+    E4DrawText(ctx, base, "Up / Down: choose     Cross: confirm", kE4TextFont, .5f, 640, 672, kOrange, kE4Center);
+    ctx = before;
+    return;
+  }
   if (g_page == Page::kMenu) {
     E4Account account;
     const bool named = E4GetAccount(account);
